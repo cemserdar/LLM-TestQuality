@@ -38,7 +38,7 @@ jobs:
           - module: runner
             tests: tests/test_runner.py tests/test_runner_detail.py
           - module: mutation
-            tests: tests/test_mutation.py
+            tests: tests/test_mutation.py tests/test_mutation_detail.py
           - module: generator
             tests: tests/test_generator.py tests/test_generator_detail.py
           - module: evaluator
@@ -66,4 +66,4 @@ jobs:
           uv run tq evaluate src/testquality/${{ matrix.module }}.py "${args[@]}" \
             --no-llm --mutants 500 --workers 4 --min-mutation 80 \
             -f markdown -o mutation-${{ matrix.module }}.md
-          cat mutation-${{ matrix.module }}.md >> "$GITHUB_STEP_SUMMARY"
+          tee -a "$GITHUB_STEP_SUMMARY" < mutation-${{ matrix.module }}.md
