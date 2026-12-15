@@ -2,7 +2,9 @@
 
 [![CI](https://github.com/cemserdar/LLM-TestQuality/actions/workflows/ci.yml/badge.svg)](https://github.com/cemserdar/LLM-TestQuality/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
-![Coverage](https://img.shields.io/badge/coverage-87%25-yellowgreen)
+![Coverage](https://img.shields.io/badge/branch%20coverage-99.9%25-brightgreen)
+![Mutation](https://img.shields.io/badge/mutation%20score-%E2%89%A580%25%20per%20module-brightgreen)
+![Tests](https://img.shields.io/badge/tests-178-blue)
 ![Model](https://img.shields.io/badge/LLM-Claude%20Opus%205.5-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
@@ -22,7 +24,7 @@ with **mutation testing**, so a suite with 100% coverage but no real assertions 
 
 - Structured LLM output validated with Pydantic schemas (no fragile text parsing)
 - Built-in, dependency-free AST mutation engine (`<`→`<=`, `+`→`-`, `and`→`or`, `return x`→`return None`, …), run in parallel isolated workspaces; your source files are never modified
-- CI-ready: `--min-score` exit codes, JSON and Markdown reports for PR comments
+- CI-ready: `--min-score` / `--min-mutation` exit codes, JSON and Markdown reports for PR comments
 - Works offline with `--no-llm` (static analysis, coverage, mutation)
 
 ## How it works
@@ -44,7 +46,7 @@ with **mutation testing**, so a suite with 100% coverage but no real assertions 
 
 Python 3.12+ · uv · Typer + Rich · Pydantic v2 · Anthropic SDK 2.x (Claude Opus 5.5: structured outputs,
 adaptive thinking, effort control, streaming, server-side refusal fallback) · ruff · pytest + pytest-cov ·
-mypy `--strict` · GitHub Actions
+Hypothesis · mypy `--strict` · GitHub Actions
 
 ## Quickstart
 
@@ -83,20 +85,54 @@ The same module with a proper suite scores 100% coverage and an 86% mutation sco
 - **analyze:** 40% static score (lint density, complexity) + 60% Claude review
 - **evaluate:** 30% coverage + 40% mutation score + 30% Claude review (weights rebalance when a component is off; failing tests score 0)
 
+## Quality of this project's own tests
+
+The tool is held to the bar it sets for others. CI runs `tq evaluate` on **its own source code**
+(dogfooding) and fails if any module's mutation score drops below 80%.
+
+| Gate (enforced in CI) | Result |
+|---|---|
+| Tests | 178 (unit, integration, CLI end-to-end, Hypothesis property-based, regression) |
+| Line + branch coverage | 99.9% (gate: ≥ 95%) |
+| Mutation score per module | 84-100% (gate: ≥ 80%) |
+| Static checks | ruff, ruff format, mypy `--strict` |
+
+| Module | Mutation score |
+|---|---:|
+| `mutation.py` (mutation engine) | 100% |
+| `llm.py` (Claude client) | 100% |
+| `generator.py` (test generation loop) | 97% |
+| `report.py` | 96% |
+| `analyzer.py` | 94% |
+| `static.py` | 92% |
+| `runner.py` (pytest + coverage runner) | 91% |
+| `evaluator.py` | 86% |
+| `cli.py` | 84% |
+| `config.py` | 83% |
+
+Remaining survivors are equivalent mutants (e.g. `capture_output=True, text=True` → bytes, which
+`json.loads` also accepts) or cosmetic defaults. Property-based tests check, over thousands of random
+programs, that every generated mutant is valid Python, differs from the original, and preserves docstrings.
+
 ## Development
 
 ```bash
 uv sync
-uv run ruff check src tests && uv run mypy && uv run pytest
+uv run ruff check src tests && uv run mypy
+uv run pytest --cov=testquality --cov-branch --cov-fail-under=95
+uv run tq evaluate src/testquality/static.py -t tests/test_static.py -t tests/test_static_detail.py \
+  --no-llm --mutants 500 --min-mutation 80
 ```
 
-33 tests (LLM calls are faked, no API key needed), 87% line coverage, CI on Python 3.12 and 3.13.
+All LLM calls are faked in tests, so no API key is needed. CI runs on Python 3.12 and 3.13.
 
 ## Türkçe özet
 
 LLM-TestQuality; Claude ile kod kalitesini analiz eden, birim testi üreten ve üretilen testleri
 çalıştırıp hata ve kapsam geri bildirimiyle iyileştiren bir komut satırı aracıdır. `tq evaluate`
-komutu mutasyon testiyle test paketinin gerçekten hata yakalayıp yakalamadığını ölçer.
+komutu mutasyon testiyle test paketinin gerçekten hata yakalayıp yakalamadığını ölçer. Projenin
+kendi testleri de bu araçla ölçülür: 178 test, %99.9 dal kapsamı ve her modülde en az %80 mutasyon
+skoru CI'da zorunludur.
 
 ## License
 

@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from rich.console import Console
 from rich.table import Table
 
-from .analyzer import FileQuality
+from .analyzer import FileQuality, overall_score
 from .evaluator import TestQualityReport
 from .generator import GenerationResult
 
@@ -46,14 +46,26 @@ def dump_json(obj: Any) -> str:
 # --- analyze -----------------------------------------------------------------
 
 
+def _display_path(path: Path) -> str:
+    try:
+        return str(path.resolve().relative_to(Path.cwd().resolve()))
+    except ValueError:
+        return str(path)
+
+
 def print_analysis(console: Console, results: list[FileQuality]) -> None:
-    table = Table(title="Kod kalitesi", show_lines=False)
-    for col in ("Dosya", "Satır", "Ort. CC", "Maks. CC", "Ruff", "Statik", "LLM", "Puan"):
-        table.add_column(col, justify="right" if col != "Dosya" else "left")
+    table = Table(title="Kod kalitesi", show_footer=len(results) > 1)
+    total = overall_score(results)
+    table.add_column("Dosya", overflow="fold", footer="[bold]Genel (satır ağırlıklı)[/]")
+    for col in ("Satır", "Ort. CC", "Maks. CC", "Ruff", "Statik", "LLM"):
+        table.add_column(col, justify="right", no_wrap=True)
+    table.add_column(
+        "Puan", justify="right", no_wrap=True, footer=f"[bold {_color(total)}]{total}[/]"
+    )
     for r in results:
         s = r.static
         table.add_row(
-            str(s.path),
+            _display_path(s.path),
             str(s.loc),
             f"{s.avg_complexity:.1f}",
             str(s.max_complexity),
@@ -80,10 +92,19 @@ def print_analysis(console: Console, results: list[FileQuality]) -> None:
 
 
 def analysis_markdown(results: list[FileQuality]) -> str:
-    out = ["# Kod kalitesi raporu", "", "| Dosya | Statik | LLM | Puan |", "|---|---:|---:|---:|"]
+    out = [
+        "# Kod kalitesi raporu",
+        "",
+        f"**Genel puan: {overall_score(results)}/100** ({len(results)} dosya)",
+        "",
+        "| Dosya | Statik | LLM | Puan |",
+        "|---|---:|---:|---:|",
+    ]
     for r in results:
         llm = r.review.score if r.review else "-"
-        out.append(f"| `{r.static.path}` | {r.static.score} | {llm} | **{r.score}** |")
+        out.append(
+            f"| `{_display_path(r.static.path)}` | {r.static.score} | {llm} | **{r.score}** |"
+        )
     for r in results:
         if not r.review:
             continue
