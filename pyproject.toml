@@ -56,3 +56,7 @@ markers = ["integration: gerçek dotnet / Maven / Vitest araç zincirleriyle uç
 python_version = "3.12"
 strict = true
 files = ["src"]
+
+[tool.ruff.lint.per-file-ignores]
+# Gerçek MSBuild çıktısı örnekleri tek satırdır.
+"tests/test_linters.py" = ["E501"]

@@ -9,16 +9,22 @@ import pytest
 from rich.console import Console
 
 from testquality import toolchains
-from testquality.analyzer import analyze, build_review_prompt
+from testquality.analyzer import analyze, build_review_prompt, merge_lint
 from testquality.evaluator import evaluate
 from testquality.generator import default_test_path, generate_tests
 from testquality.languages import Lang
 from testquality.mutation import Mutant, MutantResult, MutationReport, run_mutation
 from testquality.prompts import GENERATE_SYSTEM, generate_system
-from testquality.report import dump_json, evaluation_markdown, print_analysis, print_evaluation
+from testquality.report import (
+    _display_paths,
+    dump_json,
+    evaluation_markdown,
+    print_analysis,
+    print_evaluation,
+)
 from testquality.runner import TestRun
 from testquality.schemas import CodeReview, GeneratedTests
-from testquality.static import analyze_file
+from testquality.static import LintFinding, analyze_file
 
 SOURCE = "export const f = (a: number): boolean => a > 1 && flag;\n"
 
@@ -184,7 +190,7 @@ def test_analyze_csharp_file(tmp_path: Path, fake_llm) -> None:
     assert result.static.language == "csharp"
     assert result.static.loc == 5 and result.static.max_complexity == 2
     prompt = llm.calls[0]["prompt"]
-    assert "dil: C#" in prompt and "lint çalıştırılmadı" in prompt and "   4 | " in prompt
+    assert "dil: C#" in prompt and "Lint bulguları (tq):" in prompt and "   4 | " in prompt
     assert '"language": "csharp"' in dump_json([result])
     console = Console(record=True, width=200)
     print_analysis(console, [result])
@@ -204,4 +210,86 @@ def test_analyze_syntax_error_in_java(tmp_path: Path, fake_llm) -> None:
 def test_review_prompt_python_keeps_ruff_findings(project: Path) -> None:
     static = analyze_file(project / "ugly.py")
     prompt = build_review_prompt(static, (project / "ugly.py").read_text())
-    assert "dil: Python" in prompt and "lint çalıştırılmadı" not in prompt
+    assert "dil: Python" in prompt and "Lint bulguları (ruff):" in prompt
+
+
+def test_merge_lint_drops_duplicate_empty_catch() -> None:
+    builtin = [
+        LintFinding("TQ003", "Boş catch bloğu", 6),
+        LintFinding("TQ003", "Boş catch bloğu", 9),
+        LintFinding("TQ006", "TODO yorumu", 6),
+    ]
+    external = [
+        LintFinding("PMD:EmptyCatchBlock", "Avoid empty CATCH blocks", 6),
+        LintFinding("CA1822", "static olabilir", 2),
+    ]
+    merged = merge_lint(builtin, external)
+    assert [(f.code, f.line) for f in merged] == [
+        ("CA1822", 2),
+        ("PMD:EmptyCatchBlock", 6),
+        ("TQ006", 6),
+        ("TQ003", 9),
+    ]
+    assert merge_lint([], []) == []
+
+
+def test_analyze_merges_external_lint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cs = tmp_path / "Calc.cs"
+    cs.write_text("class Calc { void F() { try { G(); } catch (Exception) { } } }\n")
+    broken = tmp_path / "Broken.cs"
+    broken.write_text("class Broken { void F( }\n")
+    py = tmp_path / "mod.py"
+    py.write_text("x = 1\n")
+    seen: list[list[Path]] = []
+
+    def fake(files: list[Path]) -> tuple[dict[Path, list[LintFinding]], list[str]]:
+        seen.append(files)
+        return (
+            {
+                cs.resolve(): [LintFinding("CA1822", "static", 1)],
+                broken.resolve(): [LintFinding("CS1001", "x", 1)],
+                py.resolve(): [LintFinding("X", "y", 1)],
+            },
+            ["Roslyn analizörleri"],
+        )
+
+    monkeypatch.setattr("testquality.analyzer.external_findings", fake)
+    results = {r.static.path.name: r.static for r in analyze(tmp_path, None)}
+    assert seen == [sorted([broken, cs, py])]
+    assert [(f.code, f.line) for f in results["Calc.cs"].lint] == [("CA1822", 1), ("TQ003", 1)]
+    assert results["Calc.cs"].lint_tools == ["tq", "Roslyn analizörleri"]
+    assert results["Broken.cs"].lint == [] and results["Broken.cs"].lint_tools == ["tq"]
+    assert all(f.code != "X" for f in results["mod.py"].lint)
+    assert results["mod.py"].lint_tools == ["ruff"]
+
+    seen.clear()
+    analyze(tmp_path, None, external_lint=False)
+    assert seen == []
+
+
+def test_display_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    inside = [tmp_path / "a" / "X.cs", tmp_path / "b" / "Y.cs"]
+    assert _display_paths(inside) == ["a/X.cs", "b/Y.cs"]
+    outside = tmp_path.parent / f"{tmp_path.name}-dış"
+    files = [outside / "MedTrack.Api" / "Program.cs", outside / "MedTrack.Core" / "Patient.cs"]
+    assert _display_paths(files) == ["MedTrack.Api/Program.cs", "MedTrack.Core/Patient.cs"]
+    assert _display_paths(files[:1]) == [str(files[0])]
+    assert _display_paths([]) == []
+
+
+def test_print_analysis_lists_lint_and_full_names(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    long_name = tmp_path / "MedTrack.Infrastructure" / "Repositories" / "PatientRepository.cs"
+    long_name.parent.mkdir(parents=True)
+    body = " ".join(f"// TODO {i}\n" for i in range(12))
+    long_name.write_text(f"{body}class PatientRepository {{ }}\n")
+    results = analyze(long_name.parent, None, external_lint=False)
+    console = Console(record=True, width=100)
+    print_analysis(console, results)
+    text = console.export_text()
+    assert "MedTrack.Infrastructure/Repositories/PatientRepository.cs" in text.replace("\n", "")
+    assert "…" not in text
+    assert "(tq)" in text and "satır 1: TQ006 TODO yorumu" in text
+    assert "... ve 2 bulgu daha" in text
+    assert text.count("TQ006") == 10

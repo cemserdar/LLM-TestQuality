@@ -45,6 +45,7 @@ class StaticReport:
     lint: list[LintFinding] = field(default_factory=list)
     syntax_error: str | None = None
     language: str = "python"
+    lint_tools: list[str] = field(default_factory=lambda: ["ruff"])
 
     @property
     def avg_complexity(self) -> float:
@@ -170,10 +171,15 @@ def _analyze_other(path: Path, lang: Lang) -> StaticReport:
     from . import treesitter  # treesitter bu modülü import ettiği için geç import
 
     source = path.read_text(encoding="utf-8", errors="replace")
-    report = StaticReport(path=path, loc=treesitter.count_loc(source), language=lang.value)
+    report = StaticReport(
+        path=path, loc=treesitter.count_loc(source), language=lang.value, lint_tools=["tq"]
+    )
     tree = treesitter.parse(source, lang, path)
     if error := treesitter.first_error(tree):
         report.syntax_error = error
         return report
     report.functions = treesitter.function_metrics(tree)
+    from .linters import builtin_findings
+
+    report.lint = builtin_findings(tree)
     return report

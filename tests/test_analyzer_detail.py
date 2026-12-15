@@ -30,7 +30,7 @@ def test_only_functions_above_10_are_hot() -> None:
     prompt = build_review_prompt(_static(functions=funcs), "")
     assert "- onbir (satır 5): karmaşıklık 11, 7 satır" in prompt
     assert "- on (" not in prompt
-    assert "Lint bulguları:\n- yok" in prompt
+    assert "Lint bulguları (ruff):\n- yok" in prompt
 
 
 def test_empty_sections_say_none() -> None:

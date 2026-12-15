@@ -46,13 +46,13 @@ jobs:
           - module: evaluator
             tests: tests/test_analyzer_evaluator.py tests/test_evaluator_detail.py
           - module: analyzer
-            tests: tests/test_analyzer_evaluator.py tests/test_cli_report.py tests/test_analyzer_detail.py
+            tests: tests/test_analyzer_evaluator.py tests/test_cli_report.py tests/test_analyzer_detail.py tests/test_multilang.py
           - module: llm
             tests: tests/test_llm.py tests/test_llm_errors.py
           - module: config
             tests: tests/test_analyzer_detail.py tests/test_llm.py
           - module: report
-            tests: tests/test_cli_report.py tests/test_cli.py tests/test_analyzer_evaluator.py tests/test_report_cli_detail.py
+            tests: tests/test_cli_report.py tests/test_cli.py tests/test_analyzer_evaluator.py tests/test_report_cli_detail.py tests/test_multilang.py
           - module: cli
             tests: tests/test_cli_report.py tests/test_cli.py tests/test_report_cli_detail.py
           - module: languages

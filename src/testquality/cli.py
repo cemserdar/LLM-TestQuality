@@ -84,11 +84,20 @@ def analyze_cmd(
     fmt: FormatOpt = Format.text,
     output: OutputOpt = None,
     lang: LangOpt = "tr",
+    no_build: Annotated[
+        bool,
+        typer.Option(
+            "--no-build",
+            help="Projenin kendi linter'larını (dotnet build + Roslyn, PMD, ESLint) çalıştırma.",
+        ),
+    ] = False,
 ) -> None:
-    """Kod kalitesini ölç: ruff + karmaşıklık + Claude kod incelemesi."""
+    """Kod kalitesini ölç: lint + karmaşıklık + Claude kod incelemesi."""
     try:
-        with err.status("Analiz ediliyor..."):
-            results = analyze(path, None if no_llm else _llm(model, effort), lang=lang)
+        with err.status("Analiz ediliyor (lint, karmaşıklık, inceleme)..."):
+            results = analyze(
+                path, None if no_llm else _llm(model, effort), lang=lang, external_lint=not no_build
+            )
     except (LLMError, UnsupportedLanguageError) as e:
         err.print(f"[red]{e}[/]")
         raise typer.Exit(2) from e

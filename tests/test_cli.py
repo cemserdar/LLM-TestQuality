@@ -90,3 +90,15 @@ def test_evaluate_unsupported_file(tmp_path: Path) -> None:
     f.write_text("package main")
     result = runner.invoke(app, ["evaluate", str(f), "-t", str(f), "--no-llm"])
     assert result.exit_code == 2 and "Desteklenmeyen" in result.output
+
+
+def test_analyze_no_build_skips_external_linters(tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / "Calc.cs").write_text("class Calc {}")
+    calls: list[object] = []
+    monkeypatch.setattr(
+        "testquality.analyzer.external_findings", lambda files: calls.append(files) or ({}, [])
+    )
+    assert runner.invoke(app, ["analyze", str(tmp_path), "--no-llm", "--no-build"]).exit_code == 0
+    assert calls == []
+    assert runner.invoke(app, ["analyze", str(tmp_path), "--no-llm"]).exit_code == 0
+    assert len(calls) == 1
