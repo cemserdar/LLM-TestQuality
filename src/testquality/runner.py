@@ -82,8 +82,15 @@ def run_pytest(
     extra_args: list[str] | None = None,
 ) -> TestRun:
     """Testleri ayrı bir süreçte çalıştırır; `target` verilirse onun satır kapsamını ölçer."""
-    env = {**os.environ, "PYTHONPATH": _python_path(root), "PYTHONDONTWRITEBYTECODE": "1"}
+    root = root.resolve()
     with tempfile.TemporaryDirectory() as tmp:
+        # Coverage veri dosyası analiz edilen projede `.coverage` artığı bırakmasın.
+        env = {
+            **os.environ,
+            "PYTHONPATH": _python_path(root),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "COVERAGE_FILE": str(Path(tmp) / ".coverage"),
+        }
         cov_json = Path(tmp) / "coverage.json"
         cmd = [
             sys.executable,

@@ -252,7 +252,10 @@ def run_mutation(
         )
     timeout = baseline_seconds * 3 + slack
     rel_target = target.relative_to(root)
-    rel_tests = [t.resolve().relative_to(root) for t in tests]
+    # Proje içindeki testler kopyadan, dışındakiler yerinde çalıştırılır; her iki durumda da
+    # PYTHONPATH çalışma kopyasını gösterdiği için mutasyonlu modül import edilir.
+    rel_tests = [t.resolve() for t in tests]
+    rel_tests = [t.relative_to(root) if t.is_relative_to(root) else t for t in rel_tests]
 
     with _workspaces(root, max(1, min(workers, len(chosen))), prepare) as pool:
 

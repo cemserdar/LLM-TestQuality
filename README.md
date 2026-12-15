@@ -2,7 +2,9 @@
 
 [![CI](https://github.com/cemserdar/LLM-TestQuality/actions/workflows/ci.yml/badge.svg)](https://github.com/cemserdar/LLM-TestQuality/actions/workflows/ci.yml)
 ![Languages](https://img.shields.io/badge/languages-C%23%20%7C%20Java%20%7C%20TypeScript%20%7C%20JavaScript%20%7C%20Python-blue)
-![Coverage](https://img.shields.io/badge/coverage-96%25-brightgreen)
+![Coverage](https://img.shields.io/badge/branch%20coverage-99.9%25-brightgreen)
+![Mutation](https://img.shields.io/badge/mutation%20score-%E2%89%A580%25%20per%20module-brightgreen)
+![Tests](https://img.shields.io/badge/tests-178-blue)
 ![Model](https://img.shields.io/badge/LLM-Claude%20Opus%205.5-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
@@ -40,7 +42,7 @@ Project requirements (the tool uses your existing setup, nothing is installed in
 
 - Structured LLM output validated with Pydantic schemas (no fragile text parsing)
 - Built-in mutation engine for every language (`<`→`<=`, `+`→`-`, `&&`→`||`, `!x`→`x`, `true`→`false`, `n`→`n+1`, …), run in parallel isolated workspace copies; your source files are never modified. Mutants that do not compile are reported separately and excluded from the score
-- CI-ready: `--min-score` exit codes, JSON and Markdown reports for PR comments
+- CI-ready: `--min-score` / `--min-mutation` exit codes, JSON and Markdown reports for PR comments
 - Works offline with `--no-llm` (static analysis, coverage, mutation)
 
 ## How it works
@@ -63,7 +65,7 @@ Project requirements (the tool uses your existing setup, nothing is installed in
 Anthropic SDK 2.x (Claude Opus 5.5: structured outputs, adaptive thinking, effort control, streaming,
 server-side refusal fallback) · tree-sitter (C#, Java, TypeScript, JavaScript parsing) · .NET SDK /
 Maven / Gradle / Vitest / Jest integration · Cobertura, JaCoCo, TRX and JUnit XML report parsing ·
-Pydantic v2 · Typer + Rich · mypy `--strict` · GitHub Actions
+Pydantic v2 · Typer + Rich · Hypothesis · mypy `--strict` · GitHub Actions
 
 ## Quickstart
 
@@ -113,18 +115,49 @@ survivors are equivalent mutants). The same fixtures exist for Java and TypeScri
 - **analyze:** 40% static score (lint density, complexity) + 60% Claude review
 - **evaluate:** 30% coverage + 40% mutation score + 30% Claude review (weights rebalance when a component is off; failing tests score 0)
 
+## Quality of this project's own tests
+
+The tool is held to the bar it sets for others. CI runs `tq evaluate` on **its own source code**
+(dogfooding) and fails if any module's mutation score drops below 80%.
+
+| Gate (enforced in CI) | Result |
+|---|---|
+| Tests | 178 (unit, integration, CLI end-to-end, Hypothesis property-based, regression) |
+| Line + branch coverage | 99.9% (gate: ≥ 95%) |
+| Mutation score per module | 84-100% (gate: ≥ 80%) |
+| Static checks | ruff, ruff format, mypy `--strict` |
+
+| Module | Mutation score |
+|---|---:|
+| `mutation.py` (mutation engine) | 100% |
+| `llm.py` (Claude client) | 100% |
+| `generator.py` (test generation loop) | 97% |
+| `report.py` | 96% |
+| `analyzer.py` | 94% |
+| `static.py` | 92% |
+| `runner.py` (pytest + coverage runner) | 91% |
+| `evaluator.py` | 86% |
+| `cli.py` | 84% |
+| `config.py` | 83% |
+
+Remaining survivors are equivalent mutants (e.g. `capture_output=True, text=True` → bytes, which
+`json.loads` also accepts) or cosmetic defaults. Property-based tests check, over thousands of random
+programs, that every generated mutant is valid Python, differs from the original, and preserves docstrings.
+
 ## Development
 
 ```bash
 uv sync
-uv run ruff check src tests && uv run mypy && uv run pytest -m "not integration"
+uv run ruff check src tests && uv run mypy
+uv run pytest -m "not integration" --cov=testquality --cov-branch --cov-fail-under=95
 uv run pytest -m integration    # needs dotnet, mvn and npm; real builds of the C#/Java/TS fixtures
+uv run tq evaluate src/testquality/static.py -t tests/test_static.py -t tests/test_static_detail.py \
+  --no-llm --mutants 500 --min-mutation 80
 ```
 
-150+ tests (LLM calls are faked, no API key needed), 96% line coverage; the language adapters
-(`languages`, `toolchains`, `treesitter`) are at 99-100% coverage and 86-94% mutation score,
-measured with the tool itself. CI runs the unit suite on Python 3.12/3.13 and the end-to-end suite
-against real .NET 8, Maven and Vitest projects.
+All LLM calls are faked in tests, so no API key is needed. CI enforces 95%+ branch coverage and an
+80%+ mutation score for every module (measured with the tool itself), on Python 3.12 and 3.13, and
+runs the end-to-end suite against real .NET 8, Maven and Vitest projects.
 
 ## Türkçe özet
 
@@ -132,7 +165,8 @@ LLM-TestQuality; C#, Java, TypeScript, JavaScript ve Python projelerinde Claude 
 analiz eden, projenin kendi test çatısında (xUnit/NUnit/MSTest, JUnit, Vitest/Jest, pytest) birim
 testi üreten, testleri derleyip çalıştırarak hata ve kapsam geri bildirimiyle iyileştiren bir komut
 satırı aracıdır. `tq evaluate` komutu mutasyon testiyle test paketinin gerçekten hata yakalayıp
-yakalamadığını ölçer.
+yakalamadığını ölçer. Projenin kendi testleri de bu araçla ölçülür: dal kapsamı %95+ ve her modülde
+en az %80 mutasyon skoru CI'da zorunludur.
 
 ## License
 

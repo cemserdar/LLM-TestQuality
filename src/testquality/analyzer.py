@@ -25,6 +25,14 @@ class FileQuality:
         return round(0.6 * self.review.score + 0.4 * self.static.score)
 
 
+def overall_score(results: list[FileQuality]) -> int:
+    """Satır sayısına göre ağırlıklı genel puan (boş dosyalar 1 satır sayılır)."""
+    if not results:
+        return 0
+    weights = [max(r.static.loc, 1) for r in results]
+    return round(sum(w * r.score for w, r in zip(weights, results, strict=True)) / sum(weights))
+
+
 def collect_files(path: Path) -> list[Path]:
     """Python, C#, Java, JavaScript ve TypeScript kaynak dosyaları (testler hariç)."""
     return collect_sources(path)

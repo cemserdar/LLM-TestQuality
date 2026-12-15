@@ -17,7 +17,8 @@ def test_analyze_json(project: Path) -> None:
     result = runner.invoke(app, ["analyze", str(project / "calc.py"), "--no-llm", "-f", "json"])
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
-    assert data[0]["score"] == 100
+    assert data["overall_score"] == 100
+    assert data["files"][0]["score"] == 100
 
 
 def test_analyze_min_score_fails(project: Path) -> None:
@@ -56,7 +57,11 @@ def test_analyze_mixed_language_folder(tmp_path: Path) -> None:
     result = runner.invoke(app, ["analyze", str(tmp_path), "--no-llm", "-f", "json"])
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
-    assert sorted(d["static"]["language"] for d in data) == ["csharp", "java", "typescript"]
+    assert sorted(d["static"]["language"] for d in data["files"]) == [
+        "csharp",
+        "java",
+        "typescript",
+    ]
 
 
 def test_analyze_unsupported_file(tmp_path: Path) -> None:

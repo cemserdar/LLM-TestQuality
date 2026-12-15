@@ -25,7 +25,10 @@ dependencies = [
 tq = "testquality.cli:app"
 
 [dependency-groups]
-dev = ["mypy>=1.13"]
+dev = [
+    "hypothesis>=6.175.0",
+    "mypy>=1.13",
+]
 
 [build-system]
 requires = ["hatchling"]

@@ -10,7 +10,7 @@ import typer
 from rich.console import Console
 
 from . import __version__
-from .analyzer import analyze
+from .analyzer import analyze, overall_score
 from .config import Settings
 from .evaluator import evaluate
 from .generator import Round, generate_tests
@@ -98,7 +98,8 @@ def analyze_cmd(
     if fmt is Format.text and not output:
         print_analysis(console, results)
     else:
-        _emit(dump_json(results) if fmt is Format.json else analysis_markdown(results), output)
+        payload = {"overall_score": overall_score(results), "files": results}
+        _emit(dump_json(payload) if fmt is Format.json else analysis_markdown(results), output)
     if min(r.score for r in results) < min_score:
         raise typer.Exit(1)
 
@@ -154,6 +155,9 @@ def evaluate_cmd(
     workers: Annotated[int, typer.Option(min=1, help="Paralel mutasyon işçisi.")] = 4,
     no_llm: Annotated[bool, typer.Option("--no-llm", help="LLM değerlendirmesini atla.")] = False,
     min_score: Annotated[int, typer.Option(help="Bu puanın altında çıkış kodu 1.")] = 0,
+    min_mutation: Annotated[
+        float, typer.Option(help="Mutasyon skoru (%) bunun altındaysa çıkış kodu 1.")
+    ] = 0.0,
     model: ModelOpt = None,
     effort: EffortOpt = None,
     fmt: FormatOpt = Format.text,
@@ -188,7 +192,11 @@ def evaluate_cmd(
         _emit(dump_json(report) if fmt is Format.json else evaluation_markdown(report), output)
     if report.score < min_score:
         raise typer.Exit(1)
+    mutation_score = report.mutation.score if report.mutation else None
+    if min_mutation > 0 and (mutation_score is None or mutation_score < min_mutation):
+        err.print(f"[red]Mutasyon skoru %{mutation_score or 0:.1f} < %{min_mutation:.1f}[/]")
+        raise typer.Exit(1)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover
     app()
