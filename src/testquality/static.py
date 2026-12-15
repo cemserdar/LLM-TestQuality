@@ -58,7 +58,8 @@ class StaticReport:
         lint_penalty = min(40.0, len(self.lint) / kloc * 0.5)
         cc_penalty = min(30.0, max(0.0, self.avg_complexity - 5) * 4)
         hot_penalty = min(20.0, sum(5 for f in self.functions if f.complexity > 15))
-        return max(0, round(100 - lint_penalty - cc_penalty - hot_penalty))
+        # Cezaların tavanları toplamı 90 olduğundan puan en az 10'dur.
+        return round(100 - lint_penalty - cc_penalty - hot_penalty)
 
 
 class _ComplexityVisitor(ast.NodeVisitor):

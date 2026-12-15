@@ -17,7 +17,8 @@ def test_analyze_json(project: Path) -> None:
     result = runner.invoke(app, ["analyze", str(project / "calc.py"), "--no-llm", "-f", "json"])
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)
-    assert data[0]["score"] == 100
+    assert data["overall_score"] == 100
+    assert data["files"][0]["score"] == 100
 
 
 def test_analyze_min_score_fails(project: Path) -> None:

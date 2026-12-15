@@ -49,3 +49,17 @@ def test_mutation_requires_green_baseline(project: Path) -> None:
     (project / "test_bad.py").write_text("def test_x():\n    assert False\n")
     with pytest.raises(RuntimeError):
         run_mutation(project / "calc.py", [project / "test_bad.py"], project)
+
+
+def test_expression_statements_and_annotations_are_mutated() -> None:
+    source = "x: int = 1 + 2\nprint(a < b)\n"
+    descriptions = [m.description for m in find_mutants(source)]
+    assert "`Add` -> `Sub`" in descriptions
+    assert "`Lt` -> `LtE`" in descriptions
+    assert "print(a <= b)" in mutate(source, descriptions.index("`Lt` -> `LtE`"))
+    # Tip açıklaması (int) dokunulmadan kalır.
+    assert mutate(source, descriptions.index("`Add` -> `Sub`")).startswith("x: int = 1 - 2")
+
+
+def test_annotation_without_value() -> None:
+    assert find_mutants("x: int\n") == []

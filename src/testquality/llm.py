@@ -21,6 +21,13 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 _FALLBACK_MODELS = ("claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5")
 
 
+AUTH_HELP = (
+    "Claude API kimlik bilgisi bulunamadı veya geçersiz. `ant auth login` çalıştırın "
+    "ya da ANTHROPIC_API_KEY ortam değişkenini ayarlayın. "
+    "LLM olmadan çalışmak için analyze/evaluate komutlarında --no-llm kullanabilirsiniz."
+)
+
+
 class LLMError(RuntimeError):
     """LLM çağrısı kullanılabilir bir yanıt döndürmediğinde fırlatılır."""
 
@@ -56,10 +63,12 @@ class ClaudeLLM:
             with self.client.beta.messages.stream(**kwargs) as stream:
                 response = stream.get_final_message()
         except anthropic.AuthenticationError as e:
-            raise LLMError(
-                "Kimlik doğrulanamadı. `ant auth login` çalıştırın "
-                "veya ANTHROPIC_API_KEY ayarlayın."
-            ) from e
+            raise LLMError(AUTH_HELP) from e
+        except TypeError as e:
+            # SDK, hiç kimlik bilgisi bulamazsa istek anında TypeError fırlatır.
+            if "authentication" in str(e).lower():
+                raise LLMError(AUTH_HELP) from e
+            raise
         except anthropic.RateLimitError as e:
             raise LLMError("Hız sınırına takıldı, biraz sonra tekrar deneyin.") from e
         except anthropic.APIStatusError as e:
