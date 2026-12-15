@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![Coverage](https://img.shields.io/badge/branch%20coverage-99.9%25-brightgreen)
 ![Mutation](https://img.shields.io/badge/mutation%20score-%E2%89%A580%25%20per%20module-brightgreen)
-![Tests](https://img.shields.io/badge/tests-178-blue)
+![Tests](https://img.shields.io/badge/tests-197-blue)
 ![Model](https://img.shields.io/badge/LLM-Claude%20Opus%205.5-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
@@ -92,25 +92,26 @@ The tool is held to the bar it sets for others. CI runs `tq evaluate` on **its o
 
 | Gate (enforced in CI) | Result |
 |---|---|
-| Tests | 178 (unit, integration, CLI end-to-end, Hypothesis property-based, regression) |
+| Tests | 197 (unit, integration, CLI end-to-end, Hypothesis property-based, regression) |
 | Line + branch coverage | 99.9% (gate: ≥ 95%) |
-| Mutation score per module | 84-100% (gate: ≥ 80%) |
+| Mutation score per module | 84.8-100% (gate: ≥ 80%) |
 | Static checks | ruff, ruff format, mypy `--strict` |
 
 | Module | Mutation score |
 |---|---:|
-| `mutation.py` (mutation engine) | 100% |
 | `llm.py` (Claude client) | 100% |
-| `generator.py` (test generation loop) | 97% |
-| `report.py` | 96% |
-| `analyzer.py` | 94% |
-| `static.py` | 92% |
-| `runner.py` (pytest + coverage runner) | 91% |
-| `evaluator.py` | 86% |
-| `cli.py` | 84% |
-| `config.py` | 83% |
+| `config.py` | 100% |
+| `analyzer.py` | 96.9% |
+| `generator.py` (test generation loop) | 96.8% |
+| `report.py` | 95.6% |
+| `mutation.py` (mutation engine) | 95.2% |
+| `runner.py` (pytest + coverage runner) | 92.3% |
+| `static.py` | 92.0% |
+| `evaluator.py` | 86.2% |
+| `cli.py` | 84.8% |
 
-Remaining survivors are equivalent mutants (e.g. `capture_output=True, text=True` → bytes, which
+Numbers are from the CI run (every candidate mutant, no sampling); each module also has 100% line coverage
+from its own tests. Remaining survivors are equivalent mutants (e.g. `capture_output=True, text=True` → bytes, which
 `json.loads` also accepts) or cosmetic defaults. Property-based tests check, over thousands of random
 programs, that every generated mutant is valid Python, differs from the original, and preserves docstrings.
 
@@ -131,7 +132,7 @@ All LLM calls are faked in tests, so no API key is needed. CI runs on Python 3.1
 LLM-TestQuality; Claude ile kod kalitesini analiz eden, birim testi üreten ve üretilen testleri
 çalıştırıp hata ve kapsam geri bildirimiyle iyileştiren bir komut satırı aracıdır. `tq evaluate`
 komutu mutasyon testiyle test paketinin gerçekten hata yakalayıp yakalamadığını ölçer. Projenin
-kendi testleri de bu araçla ölçülür: 178 test, %99.9 dal kapsamı ve her modülde en az %80 mutasyon
+kendi testleri de bu araçla ölçülür: 197 test, %99.9 dal kapsamı ve her modülde en az %80 mutasyon
 skoru CI'da zorunludur.
 
 ## License
