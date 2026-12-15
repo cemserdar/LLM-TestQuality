@@ -124,7 +124,7 @@ uv sync
 uv run ruff check src tests && uv run mypy && uv run pytest
 ```
 
-39 tests (LLM calls are faked, no API key needed), 87% line coverage, CI on Python 3.12 and 3.13.
+60 tests (LLM calls are faked, no API key needed), 87% line coverage, CI on Python 3.12 and 3.13.
 
 ## Türkçe özet
 

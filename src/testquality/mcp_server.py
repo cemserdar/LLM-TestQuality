@@ -11,9 +11,13 @@ zaten kullandığı model (Copilot / Claude aboneliği) yapar. Bu yüzden ANTHRO
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.shared.exceptions import MCPError
+from mcp.types import INVALID_PARAMS
+from pydantic import Field
 
 from .analyzer import build_review_prompt, collect_python_files
 from .evaluator import TestQualityReport
@@ -37,11 +41,12 @@ server = MCPServer(name="llm-testquality", instructions=INSTRUCTIONS)
 
 
 def _path(raw: str, *, must_be_file: bool = False) -> Path:
+    # ToolError: mesaj istemciye (ajana) iletilir; diğer istisnalar SDK tarafından gizlenir.
     path = Path(raw).expanduser().resolve()
     if not path.exists():
-        raise ValueError(f"Bulunamadı: {path}")
+        raise ToolError(f"Bulunamadı: {path}")
     if must_be_file and not path.is_file():
-        raise ValueError(f"Dosya bekleniyordu: {path}")
+        raise ToolError(f"Dosya bekleniyordu: {path}")
     return path
 
 
@@ -57,7 +62,7 @@ def analyze_code(path: str, include_source: bool = True) -> dict[str, Any]:
     incelemeyi review_guidelines'a göre sen yap."""
     files = collect_python_files(_path(path))
     if not files:
-        raise ValueError("Analiz edilecek Python dosyası bulunamadı.")
+        raise ToolError("Analiz edilecek Python dosyası bulunamadı.")
     results = []
     for file in files:
         static = analyze_file(file)
@@ -107,7 +112,10 @@ def run_tests(source: str, tests: list[str]) -> dict[str, Any]:
 
 @server.tool()
 def evaluate_tests(
-    source: str, tests: list[str], mutants: int = 30, workers: int = 4
+    source: str,
+    tests: list[str],
+    mutants: Annotated[int, Field(ge=0, le=500)] = 30,
+    workers: Annotated[int, Field(ge=1, le=32)] = 4,
 ) -> dict[str, Any]:
     """Test paketinin kalitesini ölçer: satır kapsamı + mutasyon testi (kaynak kodda küçük
     değişiklikler yapıp testlerin yakalayıp yakalamadığına bakar; dosyalarınız değişmez).
@@ -121,9 +129,7 @@ def evaluate_tests(
     mutation_error = None
     if run.ok and mutants > 0:
         try:
-            mutation = run_mutation(
-                src, test_paths, root, max_mutants=mutants, workers=max(1, workers)
-            )
+            mutation = run_mutation(src, test_paths, root, max_mutants=mutants, workers=workers)
         except (RuntimeError, ValueError) as e:
             mutation_error = str(e)
     report = TestQualityReport(run, mutation, review=None)
@@ -153,7 +159,10 @@ def evaluate_tests(
 @server.prompt()
 def generate_tests(source: str, coverage_target: float = 90.0) -> str:
     """Bir Python modülü için pytest testleri üret, çalıştır ve hedef kapsama kadar iyileştir."""
-    src = _path(source, must_be_file=True)
+    try:
+        src = _path(source, must_be_file=True)
+    except ToolError as e:
+        raise MCPError(INVALID_PARAMS, str(e)) from e
     root = find_project_root(src)
     module = module_name(src, root)
     out = root / "tests" / f"test_{src.stem}.py"
@@ -183,5 +192,5 @@ def main() -> None:
     server.run()
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover
     main()
