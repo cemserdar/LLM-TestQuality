@@ -14,6 +14,7 @@ from rich.table import Table
 from .analyzer import FileQuality
 from .evaluator import TestQualityReport
 from .generator import GenerationResult
+from .languages import Lang
 
 SEVERITY_STYLE = {"critical": "bold red", "major": "red", "minor": "yellow", "info": "dim"}
 
@@ -48,12 +49,13 @@ def dump_json(obj: Any) -> str:
 
 def print_analysis(console: Console, results: list[FileQuality]) -> None:
     table = Table(title="Kod kalitesi", show_lines=False)
-    for col in ("Dosya", "Satır", "Ort. CC", "Maks. CC", "Ruff", "Statik", "LLM", "Puan"):
+    for col in ("Dosya", "Dil", "Satır", "Ort. CC", "Maks. CC", "Lint", "Statik", "LLM", "Puan"):
         table.add_column(col, justify="right" if col != "Dosya" else "left")
     for r in results:
         s = r.static
         table.add_row(
             str(s.path),
+            Lang(s.language).display,
             str(s.loc),
             f"{s.avg_complexity:.1f}",
             str(s.max_complexity),
@@ -126,7 +128,9 @@ def print_evaluation(console: Console, report: TestQualityReport) -> None:
         m = report.mutation
         table.add_row(
             "Mutasyon skoru",
-            f"%{m.score:.1f} ({m.killed}/{len(m.results)}, aday {m.total_candidates})",
+            f"%{m.score:.1f} ({m.killed}/{len(m.valid)}, aday {m.total_candidates}"
+            + (f", {m.invalid} derlenemedi" if m.invalid else "")
+            + ")",
         )
     if report.review:
         table.add_row("LLM değerlendirmesi", str(report.review.score))

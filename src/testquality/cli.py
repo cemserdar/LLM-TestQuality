@@ -14,6 +14,7 @@ from .analyzer import analyze
 from .config import Settings
 from .evaluator import evaluate
 from .generator import Round, generate_tests
+from .languages import UnsupportedLanguageError
 from .llm import LLM, ClaudeLLM, LLMError
 from .mutation import MutantResult
 from .report import (
@@ -24,8 +25,13 @@ from .report import (
     print_evaluation,
     print_generation,
 )
+from .toolchains import ToolchainError
 
-app = typer.Typer(help="LLM destekli kod kalitesi ve test kalitesi aracı.", no_args_is_help=True)
+app = typer.Typer(
+    help="LLM destekli kod kalitesi ve test kalitesi aracı. "
+    "Diller: Python, C#, Java, JavaScript, TypeScript.",
+    no_args_is_help=True,
+)
 console = Console()
 err = Console(stderr=True)
 
@@ -70,7 +76,7 @@ def main(
 
 @app.command("analyze")
 def analyze_cmd(
-    path: Annotated[Path, typer.Argument(exists=True, help="Python dosyası veya klasörü.")],
+    path: Annotated[Path, typer.Argument(exists=True, help="Kaynak dosya veya klasör.")],
     no_llm: Annotated[bool, typer.Option("--no-llm", help="Sadece statik analiz.")] = False,
     min_score: Annotated[int, typer.Option(help="Bu puanın altında çıkış kodu 1.")] = 0,
     model: ModelOpt = None,
@@ -83,11 +89,11 @@ def analyze_cmd(
     try:
         with err.status("Analiz ediliyor..."):
             results = analyze(path, None if no_llm else _llm(model, effort), lang=lang)
-    except LLMError as e:
+    except (LLMError, UnsupportedLanguageError) as e:
         err.print(f"[red]{e}[/]")
         raise typer.Exit(2) from e
     if not results:
-        err.print("Analiz edilecek Python dosyası bulunamadı.")
+        err.print("Analiz edilecek kaynak dosya bulunamadı (py, cs, java, js, ts).")
         raise typer.Exit(1)
     if fmt is Format.text and not output:
         print_analysis(console, results)
@@ -99,7 +105,12 @@ def analyze_cmd(
 
 @app.command("generate")
 def generate_cmd(
-    source: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="Python modülü.")],
+    source: Annotated[
+        Path,
+        typer.Argument(
+            exists=True, dir_okay=False, help="Kaynak dosya (.py, .cs, .java, .js, .ts)."
+        ),
+    ],
     out: Annotated[Path | None, typer.Option("--out", help="Test dosyası yolu.")] = None,
     rounds: Annotated[int, typer.Option(min=1, max=10, help="En fazla düzeltme turu.")] = 3,
     coverage: Annotated[float, typer.Option(help="Hedef satır kapsamı (%).")] = 90.0,
@@ -125,7 +136,7 @@ def generate_cmd(
             coverage_target=coverage,
             on_round=on_round,
         )
-    except LLMError as e:
+    except (LLMError, ToolchainError, UnsupportedLanguageError) as e:
         err.print(f"[red]{e}[/]")
         raise typer.Exit(2) from e
     print_generation(console, result)
@@ -168,7 +179,7 @@ def evaluate_cmd(
                 lang=lang,
                 on_mutant=on_mutant,
             )
-        except (LLMError, RuntimeError) as e:
+        except (LLMError, RuntimeError, UnsupportedLanguageError) as e:
             err.print(f"[red]{e}[/]")
             raise typer.Exit(2) from e
     if fmt is Format.text and not output:

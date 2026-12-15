@@ -1,4 +1,4 @@
-"""Hedef projede pytest + coverage çalıştırma yardımcıları."""
+"""Python projelerinde pytest + coverage çalıştırma yardımcıları."""
 
 from __future__ import annotations
 
@@ -25,6 +25,8 @@ class TestRun:
     coverage: float | None = None
     missing_lines: list[int] = field(default_factory=list)
     timed_out: bool = False
+    # Testler hiç çalışamadı (derleme hatası vb.). Mutasyon testinde bu mutantlar geçersiz sayılır.
+    build_failed: bool = False
 
     @property
     def ok(self) -> bool:

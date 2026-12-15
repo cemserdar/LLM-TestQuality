@@ -6,11 +6,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .languages import require
 from .llm import LLM
 from .mutation import MutantResult, MutationReport, run_mutation
 from .prompts import TEST_REVIEW_SYSTEM
-from .runner import TestRun, find_project_root, run_pytest
+from .runner import TestRun
 from .schemas import TestReview
+from .toolchains import toolchain_for
 
 
 @dataclass
@@ -44,7 +46,7 @@ def _review_prompt(source: str, tests: str, run: TestRun, mutation: MutationRepo
     if mutation is not None and mutation.score is not None:
         lines.append(
             f"Mutasyon skoru: %{mutation.score:.1f} "
-            f"({mutation.killed}/{len(mutation.results)} öldürüldü)"
+            f"({mutation.killed}/{len(mutation.valid)} öldürüldü)"
         )
         for m in mutation.survivors[:25]:
             lines.append(f"- hayatta kalan mutant, satır {m.line}: {m.description}")
@@ -61,12 +63,19 @@ def evaluate(
     lang: str = "tr",
     on_mutant: Callable[[MutantResult], None] | None = None,
 ) -> TestQualityReport:
-    root = find_project_root(source_file)
-    run = run_pytest(test_files, root, target=source_file.resolve())
+    chain = toolchain_for(require(source_file))
+    root = chain.root(source_file)
+    run = chain.run([t.resolve() for t in test_files], root, target=source_file.resolve())
     mutation = None
     if run.ok and mutants > 0:
         mutation = run_mutation(
-            source_file, test_files, root, max_mutants=mutants, workers=workers, on_result=on_mutant
+            source_file,
+            test_files,
+            root,
+            max_mutants=mutants,
+            workers=workers,
+            lang=chain.lang,
+            on_result=on_mutant,
         )
     review = None
     if llm is not None:

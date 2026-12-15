@@ -6,10 +6,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .languages import require
 from .llm import LLM
-from .prompts import GENERATE_SYSTEM
-from .runner import TestRun, find_project_root, module_name, run_pytest
+from .prompts import generate_system
+from .runner import TestRun
 from .schemas import GeneratedTests
+from .toolchains import toolchain_for
 
 MAX_OUTPUT_CHARS = 6000
 
@@ -32,7 +34,8 @@ class GenerationResult:
 
 
 def default_test_path(source: Path, root: Path) -> Path:
-    return root / "tests" / f"test_{source.stem}_generated.py"
+    """Dile göre varsayılan test dosyası yolu (Python: `tests/test_<ad>_generated.py`)."""
+    return toolchain_for(require(source)).default_test_path(source, root)
 
 
 def _with_lines(source: str, mark: set[int] | None = None) -> str:
@@ -43,12 +46,8 @@ def _with_lines(source: str, mark: set[int] | None = None) -> str:
     )
 
 
-def _initial_prompt(source: str, module: str, existing: str | None) -> str:
-    parts = [
-        f"Test edilecek modül `{module}` (import: `import {module}` veya "
-        f"`from {module} import ...`).",
-        f"<source>\n{_with_lines(source)}\n</source>",
-    ]
+def _initial_prompt(source: str, context: str, existing: str | None) -> str:
+    parts = [context, f"<source>\n{_with_lines(source)}\n</source>"]
     if existing:
         parts.append(
             "Projede bu modül için zaten şu testler var; tekrar etme, eksikleri tamamla:\n"
@@ -57,13 +56,18 @@ def _initial_prompt(source: str, module: str, existing: str | None) -> str:
     return "\n\n".join(parts)
 
 
-def _feedback_prompt(source: str, module: str, code: str, run: TestRun, target: float) -> str:
+def _feedback_prompt(source: str, context: str, code: str, run: TestRun, target: float) -> str:
     missing = set(run.missing_lines)
     status = []
     if not run.ok:
         out = run.output[-MAX_OUTPUT_CHARS:]
         status.append(
-            f"Testler başarısız oldu. pytest çıktısı (son kısım):\n<output>\n{out}\n</output>"
+            (
+                "Test projesi derlenemedi / testler çalıştırılamadı"
+                if run.build_failed
+                else "Testler başarısız oldu"
+            )
+            + f". Test çıktısı (son kısım):\n<output>\n{out}\n</output>"
         )
     if run.coverage is not None and run.coverage < target:
         status.append(
@@ -71,7 +75,7 @@ def _feedback_prompt(source: str, module: str, code: str, run: TestRun, target: 
             "işaretli satırlar hiç çalışmadı."
         )
     return (
-        f"Modül `{module}`:\n<source>\n{_with_lines(source, missing)}\n</source>\n\n"
+        f"{context}\n<source>\n{_with_lines(source, missing)}\n</source>\n\n"
         f"Önceki test dosyan:\n<tests>\n{code}\n</tests>\n\n"
         + "\n\n".join(status)
         + "\n\nTest dosyasının düzeltilmiş TAM halini döndür. Başarısızlık kaynak koddaki "
@@ -89,24 +93,26 @@ def generate_tests(
     on_round: Callable[[Round], None] | None = None,
 ) -> GenerationResult:
     source_file = source_file.resolve()
-    root = find_project_root(source_file)
-    module = module_name(source_file, root)
-    test_file = (out or default_test_path(source_file, root)).resolve()
+    chain = toolchain_for(require(source_file))
+    root = chain.root(source_file)
+    test_file = (out or chain.default_test_path(source_file, root)).resolve()
+    context = chain.context(source_file, root, test_file)
+    system = generate_system(chain.lang)
     test_file.parent.mkdir(parents=True, exist_ok=True)
     source = source_file.read_text(encoding="utf-8")
     existing = test_file.read_text(encoding="utf-8") if test_file.exists() else None
 
     result = GenerationResult(test_file)
-    prompt = _initial_prompt(source, module, existing)
+    prompt = _initial_prompt(source, context, existing)
     for number in range(1, max_rounds + 1):
-        generated = llm.structured(system=GENERATE_SYSTEM, prompt=prompt, schema=GeneratedTests)
+        generated = llm.structured(system=system, prompt=prompt, schema=GeneratedTests)
         test_file.write_text(generated.test_code.rstrip() + "\n", encoding="utf-8")
-        run = run_pytest([test_file], root, target=source_file)
+        run = chain.run([test_file], root, target=source_file)
         rnd = Round(number, run, generated.notes)
         result.rounds.append(rnd)
         if on_round:
             on_round(rnd)
         if run.ok and (run.coverage is None or run.coverage >= coverage_target):
             break
-        prompt = _feedback_prompt(source, module, generated.test_code, run, coverage_target)
+        prompt = _feedback_prompt(source, context, generated.test_code, run, coverage_target)
     return result

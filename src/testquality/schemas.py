@@ -28,7 +28,9 @@ class CodeReview(BaseModel):
 
 
 class GeneratedTests(BaseModel):
-    test_code: str = Field(description="Çalıştırılabilir, tam bir pytest dosyası")
+    test_code: str = Field(
+        description="Olduğu gibi kaydedilip çalıştırılabilecek tam bir test dosyası"
+    )
     notes: str = Field(
         description="Kısa açıklama: neleri test ettin, neleri bilerek dışarıda bıraktın"
     )

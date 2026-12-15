@@ -5,12 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from .languages import Lang, collect_sources
 from .llm import LLM
 from .prompts import REVIEW_SYSTEM
 from .schemas import CodeReview
 from .static import StaticReport, analyze_file
-
-SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "build", "dist", ".tox"}
 
 
 @dataclass
@@ -26,14 +25,9 @@ class FileQuality:
         return round(0.6 * self.review.score + 0.4 * self.static.score)
 
 
-def collect_python_files(path: Path) -> list[Path]:
-    if path.is_file():
-        return [path]
-    return sorted(
-        p
-        for p in path.rglob("*.py")
-        if not any(part in SKIP_DIRS for part in p.parts) and not p.name.startswith("test_")
-    )
+def collect_files(path: Path) -> list[Path]:
+    """Python, C#, Java, JavaScript ve TypeScript kaynak dosyaları (testler hariç)."""
+    return collect_sources(path)
 
 
 def _numbered(source: str) -> str:
@@ -41,17 +35,20 @@ def _numbered(source: str) -> str:
 
 
 def build_review_prompt(static: StaticReport, source: str) -> str:
+    lang = Lang(static.language)
     lint = "\n".join(f"- satır {f.line}: [{f.code}] {f.message}" for f in static.lint[:50])
+    if not lint and lang is not Lang.python:
+        lint = "- (bu dil için lint çalıştırılmadı; stil ve olası hataları sen değerlendir)"
     hot = "\n".join(
         f"- {f.name} (satır {f.line}): karmaşıklık {f.complexity}, {f.length} satır"
         for f in static.functions
         if f.complexity > 10
     )
     return (
-        f"Dosya: {static.path.name}\n"
+        f"Dosya: {static.path.name} (dil: {lang.display})\n"
         f"Statik analiz özeti: {static.loc} satır kod, ortalama karmaşıklık "
         f"{static.avg_complexity:.1f}, en yüksek {static.max_complexity}.\n"
-        f"Ruff bulguları:\n{lint or '- yok'}\n"
+        f"Lint bulguları:\n{lint or '- yok'}\n"
         f"Karmaşık fonksiyonlar:\n{hot or '- yok'}\n\n"
         f"<source>\n{_numbered(source)}\n</source>"
     )
@@ -59,7 +56,7 @@ def build_review_prompt(static: StaticReport, source: str) -> str:
 
 def analyze(path: Path, llm: LLM | None, lang: str = "tr") -> list[FileQuality]:
     results: list[FileQuality] = []
-    for file in collect_python_files(path):
+    for file in collect_files(path):
         static = analyze_file(file)
         review = None
         if llm is not None and not static.syntax_error:

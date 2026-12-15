@@ -1,4 +1,8 @@
-"""Statik analiz: ruff bulguları ve AST tabanlı karmaşıklık ölçümleri (LLM gerektirmez)."""
+"""Statik analiz (LLM gerektirmez).
+
+Python: ruff bulguları + `ast` tabanlı karmaşıklık. C#, Java, JavaScript, TypeScript:
+tree-sitter tabanlı fonksiyon/metot karmaşıklığı (bkz. `treesitter.py`).
+"""
 
 from __future__ import annotations
 
@@ -9,6 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ruff.__main__ import find_ruff_bin  # type: ignore[import-untyped]
+
+from .languages import Lang, require
 
 # Hızlı ve gürültüsü düşük kural seti. Satır uzunluğu, Latin dışı karakter uyarıları
 # (Türkçe metinlerde yanlış alarm verir) ve sihirli sayı uyarıları kapalıdır.
@@ -38,6 +44,7 @@ class StaticReport:
     functions: list[FunctionMetric] = field(default_factory=list)
     lint: list[LintFinding] = field(default_factory=list)
     syntax_error: str | None = None
+    language: str = "python"
 
     @property
     def avg_complexity(self) -> float:
@@ -140,6 +147,9 @@ def run_ruff(path: Path) -> list[LintFinding]:
 
 
 def analyze_file(path: Path) -> StaticReport:
+    lang = require(path)
+    if lang is not Lang.python:
+        return _analyze_other(path, lang)
     source = path.read_text(encoding="utf-8")
     loc = sum(
         1 for line in source.splitlines() if line.strip() and not line.strip().startswith("#")
@@ -152,4 +162,17 @@ def analyze_file(path: Path) -> StaticReport:
         return report
     report.functions = _function_metrics(tree)
     report.lint = run_ruff(path)
+    return report
+
+
+def _analyze_other(path: Path, lang: Lang) -> StaticReport:
+    from . import treesitter  # treesitter bu modülü import ettiği için geç import
+
+    source = path.read_text(encoding="utf-8", errors="replace")
+    report = StaticReport(path=path, loc=treesitter.count_loc(source), language=lang.value)
+    tree = treesitter.parse(source, lang, path)
+    if error := treesitter.first_error(tree):
+        report.syntax_error = error
+        return report
+    report.functions = treesitter.function_metrics(tree)
     return report
