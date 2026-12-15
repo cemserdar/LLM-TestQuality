@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: test (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: uv sync --locked
+      - run: uv run ruff check src tests
+      - run: uv run ruff format --check src tests
+      - run: uv run mypy
+      # Satır + dal kapsamı en az %95 olmalı.
+      - run: uv run pytest --cov=testquality --cov-branch --cov-report=term-missing --cov-fail-under=95
+
+  # Aracın kendi mutasyon testiyle kendi testlerini ölçer (dogfooding):
+  # her modülün mutasyon skoru en az %80 olmalı.
+  mutation:
+    name: mutation (${{ matrix.module }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - module: static
+            tests: tests/test_static.py tests/test_static_detail.py
+          - module: runner
+            tests: tests/test_runner.py tests/test_runner_detail.py
+          - module: mutation
+            tests: tests/test_mutation.py tests/test_mutation_detail.py
+          - module: generator
+            tests: tests/test_generator.py tests/test_generator_detail.py
+          - module: evaluator
+            tests: tests/test_analyzer_evaluator.py tests/test_evaluator_detail.py
+          - module: analyzer
+            tests: tests/test_analyzer_evaluator.py tests/test_cli_report.py tests/test_analyzer_detail.py
+          - module: llm
+            tests: tests/test_llm.py tests/test_llm_errors.py
+          - module: config
+            tests: tests/test_analyzer_detail.py tests/test_llm.py
+          - module: report
+            tests: tests/test_cli_report.py tests/test_cli.py tests/test_analyzer_evaluator.py tests/test_report_cli_detail.py
+          - module: cli
+            tests: tests/test_cli_report.py tests/test_cli.py tests/test_report_cli_detail.py
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked
+      - name: Mutation score >= 80%
+        run: |
+          args=()
+          for t in ${{ matrix.tests }}; do args+=(-t "$t"); done
+          uv run tq evaluate src/testquality/${{ matrix.module }}.py "${args[@]}" \
+            --no-llm --mutants 500 --workers 4 --min-mutation 80 \
+            -f markdown -o mutation-${{ matrix.module }}.md
+          tee -a "$GITHUB_STEP_SUMMARY" < mutation-${{ matrix.module }}.md
