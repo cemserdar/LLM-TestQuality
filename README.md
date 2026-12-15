@@ -57,6 +57,40 @@ tq generate src/pkg/module.py --coverage 95
 tq evaluate src/pkg/module.py -t tests/test_module.py --mutants 50
 ```
 
+## Use it in VS Code without an API key (MCP)
+
+LLM-TestQuality also ships an **MCP server** (`tq-mcp`). The server does the measuring
+(ruff, complexity, pytest + coverage, mutation testing); the model you already use in your
+editor (GitHub Copilot agent mode, Claude Code, Cursor) does the reviewing and test writing.
+No `ANTHROPIC_API_KEY` needed.
+
+The repo includes [`.vscode/mcp.json`](.vscode/mcp.json). For your own project, add the same file:
+
+```json
+{
+  "servers": {
+    "llm-testquality": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/cemserdar/LLM-TestQuality", "tq-mcp"],
+      "cwd": "${workspaceFolder}"
+    }
+  }
+}
+```
+
+Then open Copilot Chat in **Agent** mode and ask, e.g. *"write tests for src/pkg/module.py and
+raise the mutation score"*, or run the `/mcp.llm-testquality.generate_tests` prompt.
+Claude Code: `claude mcp add llm-testquality -- uvx --from git+https://github.com/cemserdar/LLM-TestQuality tq-mcp`.
+
+| MCP tool / prompt | What it does |
+|---|---|
+| `analyze_code` | Lint + complexity + static score, plus a ready-made review prompt for the editor's model |
+| `run_tests` | Runs pytest in a subprocess, returns pass/fail, coverage % and uncovered lines |
+| `evaluate_tests` | Coverage + parallel mutation testing, returns surviving mutants to kill |
+| `generate_tests` (prompt) | Write tests → `run_tests` → fix until the coverage target → `evaluate_tests` |
+| `review_code` (prompt) | Code review using the same rubric and scoring as `tq analyze` |
+
 ## Example output
 
 ```
@@ -90,13 +124,15 @@ uv sync
 uv run ruff check src tests && uv run mypy && uv run pytest
 ```
 
-33 tests (LLM calls are faked, no API key needed), 87% line coverage, CI on Python 3.12 and 3.13.
+39 tests (LLM calls are faked, no API key needed), 87% line coverage, CI on Python 3.12 and 3.13.
 
 ## Türkçe özet
 
 LLM-TestQuality; Claude ile kod kalitesini analiz eden, birim testi üreten ve üretilen testleri
 çalıştırıp hata ve kapsam geri bildirimiyle iyileştiren bir komut satırı aracıdır. `tq evaluate`
 komutu mutasyon testiyle test paketinin gerçekten hata yakalayıp yakalamadığını ölçer.
+API anahtarı olmadan VS Code içinde (Copilot agent modu, Claude Code) MCP sunucusu `tq-mcp` ile
+kullanılabilir: ölçümü araç yapar, yorumlama ve test yazmayı editörün modeli yapar.
 
 ## License
 

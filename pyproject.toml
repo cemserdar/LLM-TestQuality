@@ -14,10 +14,12 @@ dependencies = [
     "ruff>=0.8",
     "pytest>=8.3",
     "pytest-cov>=6.0",
+    "mcp>=2.3,<3",
 ]
 
 [project.scripts]
 tq = "testquality.cli:app"
+tq-mcp = "testquality.mcp_server:main"
 
 [dependency-groups]
 dev = ["mypy>=1.13"]
