@@ -299,8 +299,9 @@ def _strategy(
     if lang is Lang.python:
 
         def run_py(tests: list[Path], ws: Path, timeout: float | None) -> TestRun:
-            extra = ["-x"] if timeout is not None else None
-            return run_pytest(tests, ws, timeout=timeout or 300, extra_args=extra)
+            if timeout is None:  # temel çalıştırma: varsayılan süre sınırı
+                return run_pytest(tests, ws)
+            return run_pytest(tests, ws, timeout=timeout, extra_args=["-x"])
 
         return find_mutants, mutate, run_py, None, 10
 
