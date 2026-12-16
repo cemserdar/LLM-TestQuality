@@ -128,23 +128,25 @@ The tool is held to the bar it sets for others. CI runs `tq evaluate` on **its o
 |---|---|
 | Tests | 224 (unit, integration, CLI end-to-end, Hypothesis property-based, regression) |
 | Line + branch coverage | 99.9% (gate: ≥ 95%) |
-| Mutation score per module | 84-100% (gate: ≥ 80%) |
+| Mutation score per module | 84.8-100% (gate: ≥ 80%) |
 | Static checks | ruff, ruff format, mypy `--strict` |
 
 | Module | Mutation score |
 |---|---:|
-| `mutation.py` (mutation engine) | 100% |
 | `llm.py` (Claude client) | 100% |
-| `generator.py` (test generation loop) | 97% |
-| `report.py` | 96% |
-| `analyzer.py` | 94% |
-| `static.py` | 92% |
-| `runner.py` (pytest + coverage runner) | 91% |
-| `evaluator.py` | 86% |
-| `cli.py` | 84% |
-| `config.py` | 83% |
+| `config.py` | 100% |
+| `mcp_server.py` (VS Code / MCP) | 100% |
+| `analyzer.py` | 96.9% |
+| `generator.py` (test generation loop) | 96.8% |
+| `report.py` | 95.6% |
+| `mutation.py` (mutation engine) | 95.2% |
+| `runner.py` (pytest + coverage runner) | 92.3% |
+| `static.py` | 92.0% |
+| `evaluator.py` | 86.2% |
+| `cli.py` | 84.8% |
 
-Remaining survivors are equivalent mutants (e.g. `capture_output=True, text=True` → bytes, which
+Numbers are from the CI run (every candidate mutant, no sampling); each module also has 100% line coverage
+from its own tests. Remaining survivors are equivalent mutants (e.g. `capture_output=True, text=True` → bytes, which
 `json.loads` also accepts) or cosmetic defaults. Property-based tests check, over thousands of random
 programs, that every generated mutant is valid Python, differs from the original, and preserves docstrings.
 
