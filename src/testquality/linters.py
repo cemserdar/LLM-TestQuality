@@ -13,7 +13,8 @@ import json
 import re
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from functools import partial
 from pathlib import Path
 
 from tree_sitter import Node, Tree
@@ -172,12 +173,14 @@ def roslyn(csproj: Path, timeout: float = EXTERNAL_TIMEOUT) -> dict[Path, list[L
     return parse_msbuild(output, csproj.parent)
 
 
-def parse_pmd(report: Path) -> dict[Path, list[LintFinding]]:
+def parse_pmd(report: Path, root: Path | None = None) -> dict[Path, list[LintFinding]]:
+    """PMD XML raporu. Göreli dosya adları `root`a (proje köküne) göre çözülür."""
     found: dict[Path, list[LintFinding]] = defaultdict(list)
     for file in ET.parse(report).getroot():
         if not file.tag.endswith("file"):
             continue
-        path = Path(file.get("name", "")).resolve()
+        path = Path(file.get("name", ""))
+        path = (path if path.is_absolute() or root is None else root / path).resolve()
         for v in file:
             message = " ".join((v.text or "").split())
             found[path].append(
@@ -191,8 +194,11 @@ def pmd(root: Path, timeout: float = EXTERNAL_TIMEOUT) -> dict[Path, list[LintFi
     report.unlink(missing_ok=True)
     wrapper = root / "mvnw"
     mvn = str(wrapper) if wrapper.exists() else "mvn"
-    _exec([mvn, "-B", "-ntp", "-q", f"{PMD}:pmd", "-Dformat=xml"], root, timeout)
-    return parse_pmd(report) if report.exists() else {}
+    code, output, _ = _exec([mvn, "-B", "-ntp", f"{PMD}:pmd", "-Dformat=xml"], root, timeout)
+    if not report.exists():
+        tail = " ".join(line.strip() for line in output.strip().splitlines()[-3:])
+        raise ToolchainError(f"PMD raporu üretilmedi (çıkış kodu {code}): {tail[-300:]}")
+    return parse_pmd(report, root)
 
 
 def parse_eslint(output: str) -> dict[Path, list[LintFinding]]:
@@ -246,15 +252,19 @@ def external_findings(files: list[Path]) -> tuple[dict[Path, list[LintFinding]],
         for path, items in found.items():
             results[path].extend(items)
 
-    try:
-        for project in _group(by_lang[Lang.csharp], "*.csproj"):
-            merge(roslyn(next(project.glob("*.csproj"))), "Roslyn analizörleri")
-        for root in _group(by_lang[Lang.java], "pom.xml"):
-            merge(pmd(root), "PMD")
-        node_files = by_lang[Lang.javascript] + by_lang[Lang.typescript]
-        for root, group in _group(node_files, "package.json").items():
-            if (root / "node_modules" / ".bin" / "eslint").exists():
-                merge(eslint(root, group), "ESLint")
-    except ToolchainError as e:
-        used.append(f"atlandı: {e}")
+    jobs: list[tuple[str, Callable[[], dict[Path, list[LintFinding]]]]] = []
+    for project in _group(by_lang[Lang.csharp], "*.csproj"):
+        csproj = next(project.glob("*.csproj"))
+        jobs.append(("Roslyn analizörleri", partial(roslyn, csproj)))
+    for root in _group(by_lang[Lang.java], "pom.xml"):
+        jobs.append(("PMD", partial(pmd, root)))
+    node_files = by_lang[Lang.javascript] + by_lang[Lang.typescript]
+    for root, group in _group(node_files, "package.json").items():
+        if (root / "node_modules" / ".bin" / "eslint").exists():
+            jobs.append(("ESLint", partial(eslint, root, group)))
+    for tool, job in jobs:
+        try:
+            merge(job(), tool)
+        except ToolchainError as e:
+            used.append(f"{tool} atlandı: {e}")
     return dict(results), used

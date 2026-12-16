@@ -204,6 +204,9 @@ Avoid unused private fields
 def test_parse_pmd(tmp_path: Path) -> None:
     a = tmp_path / "A.java"
     report = write(tmp_path / "pmd.xml", PMD_XML.format(a=a))
+    relative = write(tmp_path / "rel.xml", PMD_XML.format(a="src/A.java"))
+    assert list(linters.parse_pmd(relative, tmp_path)) == [(tmp_path / "src/A.java").resolve()]
+    assert list(linters.parse_pmd(report, tmp_path / "x")) == [a.resolve()]
     assert linters.parse_pmd(report) == {
         a.resolve(): [
             LintFinding("PMD:UnusedPrivateField", "Avoid unused private fields such as 'x'.", 4),
@@ -224,12 +227,16 @@ def test_pmd_runs_maven_and_reads_report(monkeypatch: pytest.MonkeyPatch, tmp_pa
 
     monkeypatch.setattr(linters, "_exec", fake)
     found = linters.pmd(tmp_path)
-    assert calls[0] == ["mvn", "-B", "-ntp", "-q", f"{linters.PMD}:pmd", "-Dformat=xml"]
+    assert calls[0] == ["mvn", "-B", "-ntp", f"{linters.PMD}:pmd", "-Dformat=xml"]
     assert len(found[(tmp_path / "A.java").resolve()]) == 2
 
     write(tmp_path / "mvnw")
-    monkeypatch.setattr(linters, "_exec", lambda cmd, *a, **k: calls.append(cmd) or (1, "", False))
-    assert linters.pmd(tmp_path) == {}  # rapor üretilmedi (ör. derleme hatası)
+    out = "a\nb\n[ERROR] c\n[ERROR] derleme hatası\n"
+    monkeypatch.setattr(linters, "_exec", lambda cmd, *a, **k: calls.append(cmd) or (1, out, False))
+    with pytest.raises(
+        ToolchainError, match=r"çıkış kodu 1\): b \[ERROR\] c \[ERROR\] derleme hatası$"
+    ):
+        linters.pmd(tmp_path)  # rapor üretilmedi (ör. derleme hatası)
     assert calls[1][0] == str(tmp_path / "mvnw")
 
 
@@ -346,8 +353,13 @@ def test_external_findings_tool_missing(monkeypatch: pytest.MonkeyPatch, tmp_pat
         raise ToolchainError("Komut bulunamadı: dotnet")
 
     monkeypatch.setattr(linters, "roslyn", missing)
-    found, used = linters.external_findings([file])
-    assert found == {} and used == ["atlandı: Komut bulunamadı: dotnet"]
+    write(tmp_path / "j" / "pom.xml")
+    java = write(tmp_path / "j" / "A.java")
+    monkeypatch.setattr(linters, "pmd", lambda root: {java.resolve(): [LintFinding("P", "m", 1)]})
+    found, used = linters.external_findings([file, java])
+    # Bir aracın yokluğu diğerlerini durdurmaz.
+    assert found == {java.resolve(): [LintFinding("P", "m", 1)]}
+    assert used == ["Roslyn analizörleri atlandı: Komut bulunamadı: dotnet", "PMD"]
 
 
 def test_external_findings_nothing_to_do(tmp_path: Path) -> None:

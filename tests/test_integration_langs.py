@@ -178,7 +178,7 @@ def test_analyze_runs_project_linters(
     assert Path(generated).name not in results
     lint = results[Path(bad).name]
     codes = {f.code for f in lint.lint}
-    assert expected <= codes, codes
+    assert expected <= codes, (codes, lint.lint_tools)
     assert "TQ003" in codes or any("catch" in f.message.lower() for f in lint.lint)
     assert len(lint.lint_tools) == 2 and lint.lint_tools[0] == "tq"
     assert lint.score < 100
