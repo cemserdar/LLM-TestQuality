@@ -6,6 +6,7 @@ import pytest
 
 from testquality import evaluator
 from testquality.evaluator import TestQualityReport, _review_prompt, evaluate
+from testquality.languages import Lang
 from testquality.mutation import Mutant, MutantResult, MutationReport
 from testquality.runner import TestRun
 from testquality.schemas import TestReview
@@ -86,7 +87,7 @@ def test_options_are_forwarded(project: Path, monkeypatch) -> None:
         workers=3,
         on_mutant=cb,
     )
-    assert seen == {"max_mutants": 7, "workers": 3, "on_result": cb}
+    assert seen == {"max_mutants": 7, "workers": 3, "lang": Lang.python, "on_result": cb}
 
 
 def test_llm_receives_all_test_files(project: Path, fake_llm) -> None:

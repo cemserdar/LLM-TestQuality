@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from rich.table import Table
 from .analyzer import FileQuality, overall_score
 from .evaluator import TestQualityReport
 from .generator import GenerationResult
+from .languages import Lang
 
 SEVERITY_STYLE = {"critical": "bold red", "major": "red", "minor": "yellow", "info": "dim"}
 
@@ -53,19 +55,53 @@ def _display_path(path: Path) -> str:
         return str(path)
 
 
+def _display_paths(paths: list[Path]) -> list[str]:
+    """Çalışma klasörüne göre; dışındaysa dosyaların ortak klasörüne göre kısa yollar."""
+    shown = [_display_path(p) for p in paths]
+    if len(paths) < 2 or not any(Path(s).is_absolute() for s in shown):
+        return shown
+    resolved = [p.resolve() for p in paths]
+    base = Path(os.path.commonpath(resolved))
+    return [str(p.relative_to(base)) for p in resolved]
+
+
+MAX_LINT_SHOWN = 10
+
+
+def _print_lint(console: Console, results: list[FileQuality], names: list[str]) -> None:
+    """Her dosya için ilk lint bulguları (LLM olmadan da neyin puan düşürdüğü görünsün)."""
+    for r, name in zip(results, names, strict=True):
+        lint = r.static.lint
+        if not lint:
+            continue
+        tools = ", ".join(r.static.lint_tools)
+        console.print(f"\n[bold]{name}[/] [dim]({tools})[/]")
+        for f in lint[:MAX_LINT_SHOWN]:
+            console.print(f"  satır {f.line}: [yellow]{f.code}[/] {f.message}", highlight=False)
+        if len(lint) > MAX_LINT_SHOWN:
+            console.print(f"  [dim]... ve {len(lint) - MAX_LINT_SHOWN} bulgu daha[/]")
+
+
 def print_analysis(console: Console, results: list[FileQuality]) -> None:
     table = Table(title="Kod kalitesi", show_footer=len(results) > 1)
     total = overall_score(results)
-    table.add_column("Dosya", overflow="fold", footer="[bold]Genel (satır ağırlıklı)[/]")
-    for col in ("Satır", "Ort. CC", "Maks. CC", "Ruff", "Statik", "LLM"):
+    names = _display_paths([r.static.path for r in results])
+    table.add_column(
+        "Dosya",
+        overflow="fold",
+        min_width=min(max(map(len, names)), 48),
+        footer="[bold]Genel (satır ağırlıklı)[/]",
+    )
+    for col in ("Dil", "Satır", "Ort. CC", "Maks. CC", "Lint", "Statik", "LLM"):
         table.add_column(col, justify="right", no_wrap=True)
     table.add_column(
         "Puan", justify="right", no_wrap=True, footer=f"[bold {_color(total)}]{total}[/]"
     )
-    for r in results:
+    for r, name in zip(results, names, strict=True):
         s = r.static
         table.add_row(
-            _display_path(s.path),
+            name,
+            Lang(s.language).display,
             str(s.loc),
             f"{s.avg_complexity:.1f}",
             str(s.max_complexity),
@@ -75,6 +111,7 @@ def print_analysis(console: Console, results: list[FileQuality]) -> None:
             f"[{_color(r.score)}]{r.score}[/]",
         )
     console.print(table)
+    _print_lint(console, results, names)
     for r in results:
         if r.static.syntax_error:
             console.print(f"[red]{r.static.path}: sözdizimi hatası: {r.static.syntax_error}[/]")
@@ -147,7 +184,9 @@ def print_evaluation(console: Console, report: TestQualityReport) -> None:
         m = report.mutation
         table.add_row(
             "Mutasyon skoru",
-            f"%{m.score:.1f} ({m.killed}/{len(m.results)}, aday {m.total_candidates})",
+            f"%{m.score:.1f} ({m.killed}/{len(m.valid)}, aday {m.total_candidates}"
+            + (f", {m.invalid} derlenemedi" if m.invalid else "")
+            + ")",
         )
     if report.review:
         table.add_row("LLM değerlendirmesi", str(report.review.score))

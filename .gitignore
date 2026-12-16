@@ -10,3 +10,9 @@ dist/
 build/
 *.egg-info/
 .tq/
+# Çok dilli fixture'ların derleme çıktıları
+bin/
+obj/
+node_modules/
+target/
+TestResults/

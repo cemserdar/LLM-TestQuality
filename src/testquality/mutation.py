@@ -2,7 +2,10 @@
 
 Kaynak koda küçük davranış değişiklikleri (mutant) eklenir ve testler tekrar çalıştırılır.
 Testler başarısız olursa mutant "öldürülmüş" sayılır; geçerse testler o değişikliği
-fark edemiyor demektir. Mutasyon skoru = öldürülen / toplam.
+fark edemiyor demektir. Mutasyon skoru = öldürülen / geçerli mutant sayısı.
+
+Python mutantları `ast` ile, C#/Java/JS/TS mutantları tree-sitter ile üretilir (`treesitter.py`).
+Derlenen dillerde derlenemeyen mutantlar "geçersiz" sayılır ve skora katılmaz.
 """
 
 from __future__ import annotations
@@ -19,19 +22,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from .runner import run_pytest
+from .languages import SKIP_DIRS, Lang
+from .runner import TestRun, run_pytest
 
 IGNORE = shutil.ignore_patterns(
-    ".git",
-    ".venv",
-    "venv",
-    "node_modules",
-    "__pycache__",
-    ".mypy_cache",
-    ".ruff_cache",
-    ".pytest_cache",
-    "*.pyc",
-    ".tox",
+    *SKIP_DIRS, ".mypy_cache", ".ruff_cache", ".pytest_cache", "*.pyc", ".idea", ".vs"
 )
 
 _BINOP_SWAP: dict[type[ast.operator], type[ast.operator]] = {
@@ -69,6 +64,7 @@ class MutantResult:
     mutant: Mutant
     killed: bool
     timed_out: bool = False
+    invalid: bool = False  # derlenemedi; skora katılmaz
 
 
 @dataclass
@@ -78,16 +74,25 @@ class MutationReport:
     baseline_seconds: float
 
     @property
+    def valid(self) -> list[MutantResult]:
+        return [r for r in self.results if not r.invalid]
+
+    @property
     def killed(self) -> int:
-        return sum(r.killed for r in self.results)
+        return sum(r.killed for r in self.valid)
+
+    @property
+    def invalid(self) -> int:
+        return len(self.results) - len(self.valid)
 
     @property
     def score(self) -> float | None:
-        return 100 * self.killed / len(self.results) if self.results else None
+        valid = self.valid
+        return 100 * self.killed / len(valid) if valid else None
 
     @property
     def survivors(self) -> list[Mutant]:
-        return [r.mutant for r in self.results if not r.killed]
+        return [r.mutant for r in self.valid if not r.killed]
 
 
 def _mentions_dunder_name(node: ast.Compare) -> bool:
@@ -207,12 +212,16 @@ def select_mutants(mutants: list[Mutant], limit: int, seed: int = 0) -> list[Mut
 
 
 @contextmanager
-def _workspaces(root: Path, count: int) -> Iterator[queue.Queue[Path]]:
+def _workspaces(
+    root: Path, count: int, prepare: Callable[[Path], None] | None = None
+) -> Iterator[queue.Queue[Path]]:
     with tempfile.TemporaryDirectory(prefix="tq-mut-") as tmp:
         pool: queue.Queue[Path] = queue.Queue()
         for i in range(count):
             dest = Path(tmp) / f"w{i}"
-            shutil.copytree(root, dest, ignore=IGNORE)
+            shutil.copytree(root, dest, ignore=IGNORE, symlinks=True)
+            if prepare:
+                prepare(dest)
             pool.put(dest)
         yield pool
 
@@ -225,37 +234,42 @@ def run_mutation(
     max_mutants: int = 30,
     workers: int = 4,
     seed: int = 0,
+    lang: Lang = Lang.python,
     on_result: Callable[[MutantResult], None] | None = None,
 ) -> MutationReport:
     target, root = target.resolve(), root.resolve()
     source = target.read_text(encoding="utf-8")
-    candidates = find_mutants(source)
+    find, apply, run_tests, prepare, slack = _strategy(lang, target, root)
+    candidates = find(source)
     chosen = select_mutants(candidates, max_mutants, seed)
 
     start = time.monotonic()
-    baseline = run_pytest(tests, root)
+    baseline = run_tests([t.resolve() for t in tests], root, None)
     baseline_seconds = time.monotonic() - start
     if not baseline.ok:
         raise RuntimeError(
             "Mutasyon testi için önce mevcut testlerin geçmesi gerekir.\n" + baseline.output[-2000:]
         )
-    timeout = baseline_seconds * 3 + 10
+    timeout = baseline_seconds * 3 + slack
     rel_target = target.relative_to(root)
     # Proje içindeki testler kopyadan, dışındakiler yerinde çalıştırılır; her iki durumda da
     # PYTHONPATH çalışma kopyasını gösterdiği için mutasyonlu modül import edilir.
     rel_tests = [t.resolve() for t in tests]
     rel_tests = [t.relative_to(root) if t.is_relative_to(root) else t for t in rel_tests]
 
-    with _workspaces(root, max(1, min(workers, len(chosen)))) as pool:
+    with _workspaces(root, max(1, min(workers, len(chosen))), prepare) as pool:
 
         def check(mutant: Mutant) -> MutantResult:
             ws = pool.get()
             try:
-                (ws / rel_target).write_text(mutate(source, mutant.index), encoding="utf-8")
-                run = run_pytest(
-                    [ws / t for t in rel_tests], ws, timeout=timeout, extra_args=["-x"]
+                (ws / rel_target).write_text(apply(source, mutant.index), encoding="utf-8")
+                run = run_tests([ws / t for t in rel_tests], ws, timeout)
+                result = MutantResult(
+                    mutant,
+                    killed=not run.ok and not run.build_failed,
+                    timed_out=run.timed_out,
+                    invalid=run.build_failed,
                 )
-                result = MutantResult(mutant, killed=not run.ok, timed_out=run.timed_out)
             finally:
                 (ws / rel_target).write_text(source, encoding="utf-8")
                 pool.put(ws)
@@ -267,3 +281,42 @@ def run_mutation(
             results = list(executor.map(check, chosen))
 
     return MutationReport(results, len(candidates), baseline_seconds)
+
+
+RunTests = Callable[[list[Path], Path, float | None], TestRun]
+
+
+def _strategy(
+    lang: Lang, target: Path, root: Path
+) -> tuple[
+    Callable[[str], list[Mutant]],
+    Callable[[str, int], str],
+    RunTests,
+    Callable[[Path], None] | None,
+    float,
+]:
+    """Dile göre: mutant bulma, uygulama, test çalıştırma, çalışma kopyası hazırlığı, ek süre."""
+    if lang is Lang.python:
+
+        def run_py(tests: list[Path], ws: Path, timeout: float | None) -> TestRun:
+            if timeout is None:  # temel çalıştırma: varsayılan süre sınırı
+                return run_pytest(tests, ws)
+            return run_pytest(tests, ws, timeout=timeout, extra_args=["-x"])
+
+        return find_mutants, mutate, run_py, None, 10
+
+    from . import treesitter
+    from .toolchains import toolchain_for
+
+    chain = toolchain_for(lang)
+
+    def run_other(tests: list[Path], ws: Path, timeout: float | None) -> TestRun:
+        return chain.run(tests, ws, timeout=timeout or 900)
+
+    return (
+        lambda src: treesitter.find_mutants(src, lang, target),
+        lambda src, i: treesitter.mutate(src, i, lang, target),
+        run_other,
+        lambda ws: chain.prepare_workspace(ws, root),
+        60,
+    )

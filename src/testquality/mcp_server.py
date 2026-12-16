@@ -1,7 +1,9 @@
 """MCP sunucusu: `tq` araçlarını VS Code (Copilot agent modu), Claude Code, Cursor vb. içinde
 API anahtarı olmadan kullanılabilir kılar.
 
-Fikir: ölçüm işleri (ruff, karmaşıklık, pytest + coverage, mutasyon testi) bu sunucuda
+Diller: Python, C#, Java, TypeScript, JavaScript (dosya uzantısından tespit edilir).
+
+Fikir: ölçüm işleri (lint, karmaşıklık, test + kapsam, mutasyon testi) bu sunucuda
 deterministik olarak çalışır; inceleme, test yazma ve düzeltme gibi LLM işlerini editörün
 zaten kullandığı model (Copilot / Claude aboneliği) yapar. Bu yüzden ANTHROPIC_API_KEY gerekmez.
 
@@ -19,18 +21,19 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS
 from pydantic import Field
 
-from .analyzer import build_review_prompt, collect_python_files
+from .analyzer import analyze, build_review_prompt
 from .evaluator import TestQualityReport
+from .languages import Lang, UnsupportedLanguageError, require
 from .mutation import run_mutation
-from .prompts import GENERATE_SYSTEM, REVIEW_SYSTEM, TEST_REVIEW_SYSTEM
-from .runner import find_project_root, module_name, run_pytest
-from .static import analyze_file
+from .prompts import REVIEW_SYSTEM, TEST_REVIEW_SYSTEM, generate_system
+from .runner import module_name
+from .toolchains import Toolchain, ToolchainError, toolchain_for
 
 OUTPUT_TAIL = 4000  # Ajan bağlamını doldurmamak için pytest çıktısının yalnızca sonu döner.
 
 INSTRUCTIONS = """\
-LLM-TestQuality: Python kod ve test kalitesi ölçüm araçları. Ölçümü bu araçlar yapar,
-yorumlamayı ve test yazmayı sen yaparsın.
+LLM-TestQuality: Python, C#, Java, TypeScript ve JavaScript için kod ve test kalitesi
+ölçüm araçları. Ölçümü bu araçlar yapar, yorumlamayı ve test yazmayı sen yaparsın.
 - Kod incelemesi: analyze_code sonucu + review_guidelines ile dosyayı incele.
 - Test üretimi: generate_tests istemini izle; test dosyasını yaz, run_tests ile çalıştır,
   hatalar ve missing_lines bitene (veya hedef kapsama ulaşana) kadar düzelt.
@@ -50,24 +53,39 @@ def _path(raw: str, *, must_be_file: bool = False) -> Path:
     return path
 
 
+def _chain(src: Path) -> Toolchain:
+    try:
+        return toolchain_for(require(src))
+    except UnsupportedLanguageError as e:
+        raise ToolError(str(e)) from e
+
+
 def _tail(text: str) -> str:
     return text if len(text) <= OUTPUT_TAIL else "…\n" + text[-OUTPUT_TAIL:]
 
 
 @server.tool()
-def analyze_code(path: str, include_source: bool = True) -> dict[str, Any]:
-    """Python dosyası/klasörü için statik kalite ölçümü: ruff bulguları, fonksiyon başına
-    döngüsel karmaşıklık ve 0-100 statik puan. include_source=True iken her dosya için
-    satır numaralı kaynak + bulguları içeren hazır inceleme istemi (review_prompt) döner;
-    incelemeyi review_guidelines'a göre sen yap."""
-    files = collect_python_files(_path(path))
-    if not files:
-        raise ToolError("Analiz edilecek Python dosyası bulunamadı.")
+def analyze_code(path: str, include_source: bool = True, build: bool = False) -> dict[str, Any]:
+    """Dosya/klasör için statik kalite ölçümü (Python, C#, Java, TS, JS): lint bulguları,
+    fonksiyon başına döngüsel karmaşıklık ve 0-100 statik puan. Üretilmiş dosyalar
+    (EF Migrations, *.Designer.cs, auto-generated) atlanır. build=True iken projenin kendi
+    linter'ları da çalışır (C#: dotnet build + Roslyn analizörleri, Java: PMD, JS/TS: ESLint;
+    daha yavaş). include_source=True iken her dosya için hazır inceleme istemi (review_prompt)
+    döner; incelemeyi review_guidelines'a göre sen yap."""
+    try:
+        analyzed = analyze(_path(path), None, external_lint=build)
+    except UnsupportedLanguageError as e:
+        raise ToolError(str(e)) from e
+    if not analyzed:
+        raise ToolError("Analiz edilecek kaynak dosya bulunamadı (py, cs, java, ts, js).")
     results = []
-    for file in files:
-        static = analyze_file(file)
+    for quality in analyzed:
+        static = quality.static
+        file = static.path
         item: dict[str, Any] = {
             "path": str(file),
+            "language": static.language,
+            "lint_tools": static.lint_tools,
             "static_score": static.score,
             "loc": static.loc,
             "avg_complexity": round(static.avg_complexity, 2),
@@ -92,14 +110,20 @@ def analyze_code(path: str, include_source: bool = True) -> dict[str, Any]:
 
 @server.tool()
 def run_tests(source: str, tests: list[str]) -> dict[str, Any]:
-    """Test dosyalarını pytest ile ayrı süreçte çalıştırır ve `source` modülünün satır
-    kapsamını ölçer. Döner: passed/failed/errors, coverage (%), missing_lines ve pytest
-    çıktısının sonu. Üretilen testleri düzeltme döngüsünde kullan."""
+    """Test dosyalarını projenin test aracıyla (pytest, dotnet test, Maven/Gradle,
+    Vitest/Jest) çalıştırır ve `source` dosyasının satır kapsamını ölçer. Döner:
+    passed/failed/errors, build_failed (derleme hatası), coverage (%), missing_lines ve
+    çıktının sonu. Üretilen testleri düzeltme döngüsünde kullan."""
     src = _path(source, must_be_file=True)
     test_paths = [_path(t, must_be_file=True) for t in tests]
-    run = run_pytest(test_paths, find_project_root(src), target=src)
+    chain = _chain(src)
+    try:
+        run = chain.run(test_paths, chain.root(src), target=src)
+    except ToolchainError as e:
+        raise ToolError(str(e)) from e
     return {
         "ok": run.ok,
+        "build_failed": run.build_failed,
         "passed": run.passed,
         "failed": run.failed,
         "errors": run.errors,
@@ -123,13 +147,19 @@ def evaluate_tests(
     puanı, ayrıntılar ve review_guidelines; nitel değerlendirmeyi sen yap."""
     src = _path(source, must_be_file=True)
     test_paths = [_path(t, must_be_file=True) for t in tests]
-    root = find_project_root(src)
-    run = run_pytest(test_paths, root, target=src)
+    chain = _chain(src)
+    root = chain.root(src)
+    try:
+        run = chain.run(test_paths, root, target=src)
+    except ToolchainError as e:
+        raise ToolError(str(e)) from e
     mutation = None
     mutation_error = None
     if run.ok and mutants > 0:
         try:
-            mutation = run_mutation(src, test_paths, root, max_mutants=mutants, workers=workers)
+            mutation = run_mutation(
+                src, test_paths, root, max_mutants=mutants, workers=workers, lang=chain.lang
+            )
         except (RuntimeError, ValueError) as e:
             mutation_error = str(e)
     report = TestQualityReport(run, mutation, review=None)
@@ -147,6 +177,7 @@ def evaluate_tests(
             "score": mutation.score,
             "killed": mutation.killed,
             "tested": len(mutation.results),
+            "invalid": mutation.invalid,
             "candidates": mutation.total_candidates,
             "survivors": [{"line": m.line, "change": m.description} for m in mutation.survivors],
         },
@@ -158,16 +189,24 @@ def evaluate_tests(
 
 @server.prompt()
 def generate_tests(source: str, coverage_target: float = 90.0) -> str:
-    """Bir Python modülü için pytest testleri üret, çalıştır ve hedef kapsama kadar iyileştir."""
+    """Bir kaynak dosya için projenin test çatısında testler üret, çalıştır ve hedef kapsama
+    kadar iyileştir (pytest, xUnit/NUnit/MSTest, JUnit, Vitest/Jest)."""
     try:
         src = _path(source, must_be_file=True)
-    except ToolError as e:
+        chain = _chain(src)
+        root = chain.root(src)
+        if chain.lang is Lang.python:
+            module = module_name(src, root)
+            out = root / "tests" / f"test_{src.stem}.py"
+            context = ""
+        else:
+            module = src.name
+            out = chain.default_test_path(src, root)
+            context = chain.context(src, root, out) + "\n"
+    except (ToolError, ToolchainError) as e:
         raise MCPError(INVALID_PARAMS, str(e)) from e
-    root = find_project_root(src)
-    module = module_name(src, root)
-    out = root / "tests" / f"test_{src.stem}.py"
     return (
-        f"{GENERATE_SYSTEM}\n\n"
+        f"{generate_system(chain.lang)}\n\n{context}"
         f"Görev: `{module}` modülü ({src}) için testleri {out} dosyasına yaz. "
         f"Ardından `run_tests` aracını source={src} ve tests=[{out}] ile çalıştır. "
         f"Başarısız test, hata veya missing_lines kaldıkça dosyayı düzeltip tekrar çalıştır; "

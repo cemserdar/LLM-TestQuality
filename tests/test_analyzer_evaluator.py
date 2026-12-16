@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from testquality.analyzer import analyze, collect_python_files
+from testquality.analyzer import analyze, collect_files
 from testquality.evaluator import evaluate
 from testquality.report import analysis_markdown, dump_json, evaluation_markdown
 from testquality.schemas import CodeReview, ReviewIssue, TestReview, TestWeakness
@@ -18,7 +18,7 @@ def _review(score: int) -> CodeReview:
 
 
 def test_collect_skips_tests(project: Path) -> None:
-    names = [p.name for p in collect_python_files(project)]
+    names = [p.name for p in collect_files(project)]
     assert names == ["calc.py", "ugly.py"]
 
 

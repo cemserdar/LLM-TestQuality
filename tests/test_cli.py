@@ -48,3 +48,57 @@ def test_evaluate_markdown_file(project: Path, tmp_path: Path) -> None:
     )
     assert result.exit_code == 0, result.output
     assert "Mutasyon skoru" in out.read_text()
+
+
+def test_analyze_mixed_language_folder(tmp_path: Path) -> None:
+    (tmp_path / "Calc.cs").write_text("class Calc { int F(int x) { return x > 0 ? x : -x; } }")
+    (tmp_path / "util.ts").write_text("export const f = (a: number) => a + 1;\n")
+    (tmp_path / "Main.java").write_text("class Main { void run() {} }")
+    result = runner.invoke(app, ["analyze", str(tmp_path), "--no-llm", "-f", "json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert sorted(d["static"]["language"] for d in data["files"]) == [
+        "csharp",
+        "java",
+        "typescript",
+    ]
+
+
+def test_analyze_unsupported_file(tmp_path: Path) -> None:
+    f = tmp_path / "main.go"
+    f.write_text("package main")
+    result = runner.invoke(app, ["analyze", str(f), "--no-llm"])
+    assert result.exit_code == 2 and "Desteklenmeyen" in result.output
+
+
+def test_analyze_empty_folder(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["analyze", str(tmp_path), "--no-llm"])
+    assert result.exit_code == 1 and "bulunamadı" in result.output
+
+
+def test_generate_without_csharp_test_project(tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / "App.sln").write_text("")
+    src = tmp_path / "Calc.cs"
+    src.write_text("class Calc {}")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    result = runner.invoke(app, ["generate", str(src)])
+    assert result.exit_code == 2 and "dotnet new xunit" in result.output
+
+
+def test_evaluate_unsupported_file(tmp_path: Path) -> None:
+    f = tmp_path / "main.go"
+    f.write_text("package main")
+    result = runner.invoke(app, ["evaluate", str(f), "-t", str(f), "--no-llm"])
+    assert result.exit_code == 2 and "Desteklenmeyen" in result.output
+
+
+def test_analyze_no_build_skips_external_linters(tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / "Calc.cs").write_text("class Calc {}")
+    calls: list[object] = []
+    monkeypatch.setattr(
+        "testquality.analyzer.external_findings", lambda files: calls.append(files) or ({}, [])
+    )
+    assert runner.invoke(app, ["analyze", str(tmp_path), "--no-llm", "--no-build"]).exit_code == 0
+    assert calls == []
+    assert runner.invoke(app, ["analyze", str(tmp_path), "--no-llm"]).exit_code == 0
+    assert len(calls) == 1

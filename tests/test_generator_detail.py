@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from testquality import generator
+from testquality import toolchains
 from testquality.generator import (
     MAX_OUTPUT_CHARS,
     _feedback_prompt,
@@ -25,8 +25,8 @@ def test_with_lines_numbering_and_marks() -> None:
 
 
 def test_initial_prompt() -> None:
-    p = _initial_prompt("x = 1", "pkg.mod", None)
-    assert "`import pkg.mod`" in p and "`from pkg.mod import ...`" in p
+    p = _initial_prompt("x = 1", "BAĞLAM: import pkg.mod", None)
+    assert p.startswith("BAĞLAM: import pkg.mod\n\n")
     assert "<source>\n     1 | x = 1\n</source>" in p
     assert "existing_tests" not in p
     assert "<existing_tests>\nOLD\n</existing_tests>" in _initial_prompt("x", "m", "OLD")
@@ -63,7 +63,7 @@ def test_default_test_path(tmp_path: Path) -> None:
 
 def test_stops_when_coverage_exactly_hits_target(project: Path, fake_llm, monkeypatch) -> None:
     monkeypatch.setattr(
-        generator, "run_pytest", lambda *a, **k: TestRun(1, 0, 0, "", coverage=90.0)
+        toolchains, "run_pytest", lambda *a, **k: TestRun(1, 0, 0, "", coverage=90.0)
     )
     llm = fake_llm(GeneratedTests(test_code=PASS, notes="n"))
     calls: list[int] = []
@@ -76,7 +76,7 @@ def test_stops_when_coverage_exactly_hits_target(project: Path, fake_llm, monkey
 
 def test_continues_below_target(project: Path, fake_llm, monkeypatch) -> None:
     monkeypatch.setattr(
-        generator, "run_pytest", lambda *a, **k: TestRun(1, 0, 0, "", coverage=89.9)
+        toolchains, "run_pytest", lambda *a, **k: TestRun(1, 0, 0, "", coverage=89.9)
     )
     llm = fake_llm(*(GeneratedTests(test_code=PASS, notes="") for _ in range(2)))
     assert len(generate_tests(project / "calc.py", llm, max_rounds=2).rounds) == 2
@@ -91,7 +91,7 @@ def test_default_three_rounds(project: Path, fake_llm) -> None:
 
 def test_green_without_coverage_info_stops(project: Path, fake_llm, monkeypatch) -> None:
     monkeypatch.setattr(
-        generator, "run_pytest", lambda *a, **k: TestRun(1, 0, 0, "", coverage=None)
+        toolchains, "run_pytest", lambda *a, **k: TestRun(1, 0, 0, "", coverage=None)
     )
     llm = fake_llm(GeneratedTests(test_code=PASS, notes=""))
     assert len(generate_tests(project / "calc.py", llm).rounds) == 1

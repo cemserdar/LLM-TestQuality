@@ -11,7 +11,10 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS
 
 from testquality import mcp_server
+from testquality.languages import Lang
 from testquality.mcp_server import OUTPUT_TAIL, _tail, server
+from testquality.runner import TestRun
+from testquality.toolchains import ToolchainError
 
 
 async def _raw_call(tool: str, args: dict[str, Any]) -> Any:
@@ -129,7 +132,7 @@ def test_analyze_code_syntax_error_has_no_prompt(tmp_path: Path) -> None:
 
 def test_analyze_code_errors(tmp_path: Path) -> None:
     assert "Bulunamadı" in _error("analyze_code", {"path": str(tmp_path / "nope")})
-    assert "Python dosyası bulunamadı" in _error("analyze_code", {"path": str(tmp_path)})
+    assert "kaynak dosya bulunamadı" in _error("analyze_code", {"path": str(tmp_path)})
 
 
 # --- run_tests ---------------------------------------------------------------
@@ -274,3 +277,122 @@ def test_main_runs_stdio_server(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(server, "run", lambda *a, **k: calls.append((a, k)))
     mcp_server.main()
     assert calls == [((), {})]
+
+
+# --- çok dilli -----------------------------------------------------------------------
+
+
+def test_analyze_code_csharp_with_builtin_lint(tmp_path: Path) -> None:
+    (tmp_path / "Calc.cs").write_text(
+        "class Calc { void F() { try { G(); } catch (System.Exception) { } } }\n"
+    )
+    (tmp_path / "Migrations").mkdir()
+    (tmp_path / "Migrations" / "Init.cs").write_text("class Init {}")
+    [item] = _call("analyze_code", {"path": str(tmp_path)})["files"]
+    assert item["language"] == "csharp" and item["lint_tools"] == ["tq"]
+    assert [f["code"] for f in item["lint"]] == ["TQ003"]
+    assert "dil: C#" in item["review_prompt"]
+
+
+def test_analyze_code_build_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "a.ts").write_text("export const a = 1;\n")
+    seen: list[bool] = []
+    real = mcp_server.analyze
+
+    def spy(path, llm, lang="tr", *, external_lint=True):  # type: ignore[no-untyped-def]
+        seen.append(external_lint)
+        return real(path, llm, external_lint=False)
+
+    monkeypatch.setattr(mcp_server, "analyze", spy)
+    _call("analyze_code", {"path": str(tmp_path)})
+    _call("analyze_code", {"path": str(tmp_path), "build": True})
+    assert seen == [False, True]
+
+
+def test_unsupported_language_errors(tmp_path: Path) -> None:
+    go = tmp_path / "main.go"
+    go.write_text("package main")
+    assert "Desteklenmeyen" in _error("analyze_code", {"path": str(go)})
+    assert "Desteklenmeyen" in _error("run_tests", {"source": str(go), "tests": [str(go)]})
+    assert "Desteklenmeyen" in _error("evaluate_tests", {"source": str(go), "tests": [str(go)]})
+
+
+class _FakeChain:
+    lang = Lang.typescript
+
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail
+
+    def root(self, src: Path) -> Path:
+        return src.parent
+
+    def run(self, tests, root, target=None, timeout=900):  # type: ignore[no-untyped-def]
+        if self.fail:
+            raise ToolchainError("Komut bulunamadı: npx")
+        return TestRun(0, 0, 1, "TS2304", build_failed=True)
+
+
+def test_run_tests_other_language(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src = tmp_path / "a.ts"
+    src.write_text("export const a = 1;\n")
+    monkeypatch.setattr(mcp_server, "toolchain_for", lambda lang: _FakeChain())
+    data = _call("run_tests", {"source": str(src), "tests": [str(src)]})
+    assert data["build_failed"] is True and data["ok"] is False and data["output"] == "TS2304"
+    monkeypatch.setattr(mcp_server, "toolchain_for", lambda lang: _FakeChain(fail=True))
+    assert "npx" in _error("run_tests", {"source": str(src), "tests": [str(src)]})
+    assert "npx" in _error("evaluate_tests", {"source": str(src), "tests": [str(src)]})
+
+
+def test_evaluate_tests_passes_language_and_reports_invalid(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from testquality.mutation import Mutant, MutantResult, MutationReport
+
+    seen: dict[str, Any] = {}
+
+    def fake(*args: Any, **kwargs: Any) -> MutationReport:
+        seen.update(kwargs)
+        m = Mutant(0, 1, "x")
+        return MutationReport(
+            [MutantResult(m, killed=True), MutantResult(Mutant(1, 2, "y"), False, invalid=True)],
+            2,
+            0.1,
+        )
+
+    monkeypatch.setattr(mcp_server, "run_mutation", fake)
+    data = _call(
+        "evaluate_tests",
+        {"source": str(project / "calc.py"), "tests": [str(project / "test_calc_strong.py")]},
+    )
+    assert seen["lang"] is Lang.python
+    assert data["mutation"]["invalid"] == 1 and data["mutation"]["score"] == 100.0
+
+
+def test_generate_prompt_other_language(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text('{"type": "module", "devDependencies": {"vitest": "3"}}')
+    src = tmp_path / "src" / "cart.ts"
+    src.parent.mkdir()
+    src.write_text("export const total = (a: number[]) => a.length;\n")
+    text = _prompt("generate_tests", {"source": str(src)})
+    assert "TypeScript için birim testleri" in text
+    assert "`./cart`" in text and "Vitest" in text
+    assert str(tmp_path / "src" / "cart.generated.test.ts") in text
+    assert "`cart.ts` modülü" in text
+
+
+def test_generate_prompt_errors_are_invalid_params(tmp_path: Path) -> None:
+    (tmp_path / "App.sln").write_text("")
+    cs = tmp_path / "Calc.cs"
+    cs.write_text("class Calc {}")
+    go = tmp_path / "main.go"
+    go.write_text("package main")
+
+    async def go_call(source: Path) -> MCPError:
+        async with Client(server) as client:
+            with pytest.raises(MCPError) as info:
+                await client.get_prompt("generate_tests", {"source": str(source)})
+            return info.value
+
+    no_test_project = anyio.run(go_call, cs)
+    assert no_test_project.code == INVALID_PARAMS and "dotnet new xunit" in no_test_project.message
+    assert "Desteklenmeyen" in anyio.run(go_call, go).message

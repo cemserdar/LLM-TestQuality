@@ -5,12 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from .languages import Lang, collect_sources
+from .linters import external_findings
 from .llm import LLM
 from .prompts import REVIEW_SYSTEM
 from .schemas import CodeReview
-from .static import StaticReport, analyze_file
-
-SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "build", "dist", ".tox"}
+from .static import LintFinding, StaticReport, analyze_file
 
 
 @dataclass
@@ -34,14 +34,9 @@ def overall_score(results: list[FileQuality]) -> int:
     return round(sum(w * r.score for w, r in zip(weights, results, strict=True)) / sum(weights))
 
 
-def collect_python_files(path: Path) -> list[Path]:
-    if path.is_file():
-        return [path]
-    return sorted(
-        p
-        for p in path.rglob("*.py")
-        if not any(part in SKIP_DIRS for part in p.parts) and not p.name.startswith("test_")
-    )
+def collect_files(path: Path) -> list[Path]:
+    """Python, C#, Java, JavaScript ve TypeScript kaynak dosyaları (testler hariç)."""
+    return collect_sources(path)
 
 
 def _numbered(source: str) -> str:
@@ -49,26 +44,47 @@ def _numbered(source: str) -> str:
 
 
 def build_review_prompt(static: StaticReport, source: str) -> str:
+    lang = Lang(static.language)
     lint = "\n".join(f"- satır {f.line}: [{f.code}] {f.message}" for f in static.lint[:50])
+    tools = ", ".join(static.lint_tools)
     hot = "\n".join(
         f"- {f.name} (satır {f.line}): karmaşıklık {f.complexity}, {f.length} satır"
         for f in static.functions
         if f.complexity > 10
     )
     return (
-        f"Dosya: {static.path.name}\n"
+        f"Dosya: {static.path.name} (dil: {lang.display})\n"
         f"Statik analiz özeti: {static.loc} satır kod, ortalama karmaşıklık "
         f"{static.avg_complexity:.1f}, en yüksek {static.max_complexity}.\n"
-        f"Ruff bulguları:\n{lint or '- yok'}\n"
+        f"Lint bulguları ({tools}):\n{lint or '- yok'}\n"
         f"Karmaşık fonksiyonlar:\n{hot or '- yok'}\n\n"
         f"<source>\n{_numbered(source)}\n</source>"
     )
 
 
-def analyze(path: Path, llm: LLM | None, lang: str = "tr") -> list[FileQuality]:
+def merge_lint(builtin: list[LintFinding], external: list[LintFinding]) -> list[LintFinding]:
+    """Harici araç aynı satırda boş catch bildirdiyse yerleşik TQ003 tekrar sayılmaz."""
+    catch_lines = {f.line for f in external if "catch" in f.message.lower()}
+    kept = [f for f in builtin if not (f.code == "TQ003" and f.line in catch_lines)]
+    return sorted([*kept, *external], key=lambda f: (f.line, f.code))
+
+
+def analyze(
+    path: Path, llm: LLM | None, lang: str = "tr", *, external_lint: bool = True
+) -> list[FileQuality]:
+    """`external_lint`: C#/Java/JS/TS için projenin kendi linter'larını da çalıştır
+    (Roslyn analizörleri için `dotnet build`, Maven ile PMD, ESLint)."""
     results: list[FileQuality] = []
-    for file in collect_python_files(path):
+    files = collect_files(path)
+    external: dict[Path, list[LintFinding]] = {}
+    tools: list[str] = []
+    if external_lint:
+        external, tools = external_findings(files)
+    for file in files:
         static = analyze_file(file)
+        if static.language != Lang.python.value and not static.syntax_error:
+            static.lint = merge_lint(static.lint, external.get(file.resolve(), []))
+            static.lint_tools += tools
         review = None
         if llm is not None and not static.syntax_error:
             review = llm.structured(
