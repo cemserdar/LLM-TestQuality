@@ -1,0 +1,10 @@
+{
+  "servers": {
+    "llm-testquality": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/cemserdar/LLM-TestQuality", "tq-mcp"],
+      "cwd": "${workspaceFolder}"
+    }
+  }
+}
