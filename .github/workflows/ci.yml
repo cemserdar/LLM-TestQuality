@@ -55,6 +55,8 @@ jobs:
             tests: tests/test_cli_report.py tests/test_cli.py tests/test_analyzer_evaluator.py tests/test_report_cli_detail.py tests/test_multilang.py
           - module: cli
             tests: tests/test_cli_report.py tests/test_cli.py tests/test_report_cli_detail.py
+          - module: mcp_server
+            tests: tests/test_mcp_server.py
           - module: languages
             tests: tests/test_languages.py
           - module: treesitter
